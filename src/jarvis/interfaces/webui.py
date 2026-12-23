@@ -1,12 +1,4 @@
-"""Веб-интерфейс Джарвиса v3: FastAPI + SSE + самодостаточная страница.
-
-Дизайн: тёмная «стеклянная» тема, живой фон, аватары, экран приветствия,
-панель настроек с горячей сменой модели (пресеты + свой эндпоинт),
-голосовые ответы и распознавание речи.
-
-Запуск: `jarvis web` → http://127.0.0.1:8080
-       `jarvis web --host 0.0.0.0` → плюс доступ с телефона в той же Wi-Fi.
-"""
+"""Jarvis desktop and browser interface."""
 
 from __future__ import annotations
 
@@ -22,7 +14,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from jarvis.core.tools.base import ConfirmRequest
-from jarvis.interfaces.runtime import Runtime
+from jarvis.interfaces.preferences import (
+    DEFAULTS,
+    key_for,
+    load_preferences,
+    save_preferences,
+    valid,
+)
+from jarvis.interfaces.runtime import Runtime, switch_provider
 
 log = logging.getLogger("jarvis.webui")
 
@@ -150,44 +149,12 @@ def _make_observer(hub: WebHub):
     return observer
 
 
-# ---------- настройки (data/settings.json) ----------
-
-_DEFAULT_SETTINGS = {
-    "tts_enabled": True,
-    "tts_rate": 185,
-    "voice_autosend": True,
-    "llm_base_url": "",
-    "llm_model": "",
-    "llm_api_key": "",
-}
-
-_ALLOWED_SETTINGS = set(_DEFAULT_SETTINGS)
-
-
-def _load_app_settings(data_dir: Path) -> dict:
-    try:
-        stored = json.loads((Path(data_dir) / "settings.json").read_text(encoding="utf-8"))
-        return {**_DEFAULT_SETTINGS, **stored}
-    except Exception:
-        return dict(_DEFAULT_SETTINGS)
-
-
-def _save_app_settings(data_dir: Path, values: dict) -> dict:
-    clean = {k: v for k, v in values.items() if k in _ALLOWED_SETTINGS}
-    merged = {**_load_app_settings(data_dir), **clean}
-    Path(data_dir).mkdir(parents=True, exist_ok=True)
-    (Path(data_dir) / "settings.json").write_text(
-        json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return merged
-
-
 def create_app(runtime: Runtime) -> FastAPI:
     app = FastAPI(title="Jarvis Web UI")
     hub = WebHub()
     state = {
         "session": "web-main",
-        "settings": _load_app_settings(runtime.settings.data_dir),
+        "settings": load_preferences(runtime.settings.data_dir),
     }
 
     settings = runtime.settings
@@ -198,13 +165,18 @@ def create_app(runtime: Runtime) -> FastAPI:
         return {
             "base_url": saved_base or settings.llm_base_url,
             "model": saved_model or settings.llm_model,
-            "active_model": settings.llm_model,  # обновляется после смены
-            "has_key": bool(state["settings"].get("llm_api_key") or settings.llm_api_key),
+            "active_model": saved_model or settings.llm_model,
+            "has_key": bool(
+                key_for(saved_base or settings.llm_base_url, state["settings"], settings)
+            ),
         }
 
     info = {
         "model": _current_model()["model"],
-        "provider": settings.llm_provider,
+        "provider": "openai_compat" if state["settings"]["llm_model"] else settings.llm_provider,
+        "gmail": bool(
+            getattr(runtime, "gmail", None) or (runtime.google and runtime.google.authorized)
+        ),
         "tools": len(runtime.registry.all()),
         "telegram": bool(runtime.telegram),
         "google": runtime.google is not None and runtime.google.authorized,
@@ -259,6 +231,9 @@ def create_app(runtime: Runtime) -> FastAPI:
                 finally:
                     runtime.agent._confirmer = None
                     runtime.registry._observer = None
+                for secret in (state["settings"]["llm_api_key"], settings.llm_api_key):
+                    if secret and secret != "local":
+                        answer = answer.replace(secret, "[скрыто]")
                 await hub.publish({"type": "answer", "text": answer})
                 # Озвучка ответа, если включена в настройках.
                 if state["settings"].get("tts_enabled"):
@@ -272,9 +247,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             except asyncio.CancelledError:
                 # Остановлено пользователем — сообщаем и выходим без «ошибки».
                 hub.publish_nowait({"type": "stopped"})
-            except Exception as e:
-                log.exception("Ошибка обработки веб-сообщения")
-                await hub.publish({"type": "answer", "text": f"[Ошибка] {e}"})
+            except Exception:
+                log.error("Ошибка обработки веб-сообщения")
+                await hub.publish(
+                    {
+                        "type": "answer",
+                        "text": "Не удалось получить ответ. Проверьте подключение и настройки модели.",
+                    }
+                )
             finally:
                 hub.busy = False
 
@@ -309,9 +289,12 @@ def create_app(runtime: Runtime) -> FastAPI:
         await hub.publish({"type": "reset"})
         return JSONResponse({"status": "ok"})
 
+    def public_settings():
+        return {k: v for k, v in state["settings"].items() if k != "llm_api_key"}
+
     @app.get("/api/settings")
     async def get_settings() -> JSONResponse:
-        return JSONResponse(state["settings"])
+        return JSONResponse(public_settings())
 
     @app.post("/api/settings")
     async def post_settings(request: Request) -> JSONResponse:
@@ -319,9 +302,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             payload = await request.json()
         except Exception:
             return JSONResponse({"status": "error"}, status_code=400)
-        state["settings"] = _save_app_settings(runtime.settings.data_dir, payload)
-        await hub.publish({"type": "settings", "settings": state["settings"]})
-        return JSONResponse({"status": "ok", "settings": state["settings"]})
+        if not isinstance(payload, dict):
+            raise HTTPException(400)
+        values = {k: v for k, v in payload.items() if k in DEFAULTS and not k.startswith("llm_")}
+        if not all(valid(k, v) for k, v in values.items()):
+            raise HTTPException(400, "Некорректное значение")
+        state["settings"] = save_preferences(settings.data_dir, values)
+        await hub.publish({"type": "settings", "settings": public_settings()})
+        return JSONResponse({"status": "ok", "settings": public_settings()})
 
     @app.get("/api/model")
     async def get_model() -> JSONResponse:
@@ -333,15 +321,29 @@ def create_app(runtime: Runtime) -> FastAPI:
         try:
             payload = await request.json()
         except Exception:
-            return JSONResponse({"status": "error", "message": "некорректный JSON"}, status_code=400)
-        base_url = str(payload.get("base_url", "")).strip().rstrip("/")
-        model = str(payload.get("model", "")).strip()
-        api_key = str(payload.get("api_key", "")).strip()
-        if not base_url or not model:
             return JSONResponse(
-                {"status": "error", "message": "нужны base_url и model"}, status_code=400
+                {"status": "error", "message": "некорректный JSON"}, status_code=400
             )
-        key = api_key or state["settings"].get("llm_api_key") or settings.llm_api_key or "local"
+        if not isinstance(payload, dict) or not all(
+            isinstance(payload.get(k, ""), str) for k in ("base_url", "model", "api_key")
+        ):
+            raise HTTPException(400)
+        base_url = payload.get("base_url", "").strip().rstrip("/")
+        model = payload.get("model", "").strip()
+        api_key = payload.get("api_key", "").strip()
+        if (
+            not valid("llm_base_url", base_url)
+            or not valid("llm_model", model)
+            or (api_key and not valid("llm_api_key", api_key))
+        ):
+            return JSONResponse(
+                {"status": "error", "message": "Проверьте адрес API, модель и ключ"},
+                status_code=400,
+            )
+        saved = state["settings"]
+        key = api_key or key_for(base_url, saved, settings) or "local"
+        if not api_key and base_url == saved["llm_base_url"].rstrip("/"):
+            api_key = saved["llm_api_key"]
 
         # Проверяем доступность эндпоинта (список моделей — дешёвый запрос).
         try:
@@ -362,9 +364,9 @@ def create_app(runtime: Runtime) -> FastAPI:
                     },
                     status_code=400,
                 )
-        except Exception as e:
+        except httpx.HTTPError:
             return JSONResponse(
-                {"status": "error", "message": f"эндпоинт недоступен: {e}"}, status_code=400
+                {"status": "error", "message": "Сервер недоступен"}, status_code=400
             )
 
         from jarvis.core.llm.openai_compat import OpenAICompatProvider
@@ -372,20 +374,26 @@ def create_app(runtime: Runtime) -> FastAPI:
         new_provider = OpenAICompatProvider(
             base_url=base_url, api_key=key, default_model=model, timeout=settings.llm_timeout
         )
-        old = runtime.llm
-        runtime.llm = new_provider
-        assert runtime.agent is not None
-        runtime.agent.set_llm(new_provider)
-        info["model"] = model
-        state["settings"] = _save_app_settings(
-            runtime.settings.data_dir, {"llm_base_url": base_url, "llm_model": model, "llm_api_key": api_key}
+        if hub.busy or state["settings"] is not saved:
+            await new_provider.close()
+            return JSONResponse(
+                {"status": "error", "message": "Повторите после завершения текущей операции"},
+                status_code=409,
+            )
+        state["settings"] = save_preferences(
+            runtime.settings.data_dir,
+            {"llm_base_url": base_url, "llm_model": model, "llm_api_key": api_key},
         )
+        old = runtime.llm
+        switch_provider(runtime, new_provider)
+        info["model"] = model
+        info["provider"] = "openai_compat"
         if old is not None and old is not new_provider:
             try:
                 await old.close()
             except Exception:
                 log.debug("Старый провайдер не закрылся чисто", exc_info=True)
-        log.info("Модель переключена: %s @ %s", model, base_url)
+        log.info("Модель переключена")
         await hub.publish({"type": "model_changed", "model": model})
         return JSONResponse({"status": "ok", "model": model})
 
@@ -399,9 +407,11 @@ def create_app(runtime: Runtime) -> FastAPI:
             return JSONResponse({"status": "error", "message": "пустая запись"}, status_code=400)
         try:
             text = await transcribe_wav(audio, Path(runtime.settings.data_dir))
-        except Exception as e:
-            log.exception("Ошибка распознавания")
-            return JSONResponse({"status": "error", "message": str(e)[:200]}, status_code=500)
+        except Exception:
+            log.error("Ошибка распознавания")
+            return JSONResponse(
+                {"status": "error", "message": "Ошибка распознавания"}, status_code=500
+            )
         return JSONResponse({"status": "ok", "text": text})
 
     return app

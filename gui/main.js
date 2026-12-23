@@ -18,12 +18,13 @@ let quitting = false;
 
 function startBackend() {
   pyProc = spawn(PYTHON, ["-m", "jarvis", "web", "--port", String(PORT)], {
-    cwd: PROJECT_ROOT,
+    cwd: process.env.JARVIS_PROFILE_DIR || PROJECT_ROOT,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
   pyProc.stdout.on("data", (d) => console.log("[ядро]", d.toString().trim()));
   pyProc.stderr.on("data", (d) => console.error("[ядро]", d.toString().trim()));
+  pyProc.on("error", () => { pyProc = null; });
   pyProc.on("exit", (code) => {
     console.log("[ядро] остановлено, код", code);
     pyProc = null;
@@ -34,7 +35,7 @@ function pingOnce(timeoutMs = 1500) {
   return new Promise((resolve, reject) => {
     const req = http.get(`http://127.0.0.1:${PORT}/api/status`, {timeout: timeoutMs}, (res) => {
       res.resume();
-      resolve();
+      if (res.statusCode === 200) resolve(); else reject(new Error("status"));
     });
     req.on("timeout", () => { req.destroy(); reject(new Error("timeout")); });
     req.on("error", reject);
@@ -46,6 +47,7 @@ async function waitBackend(maxMs = 180000) {
   const started = Date.now();
   let lastError = null;
   while (Date.now() - started < maxMs && !quitting) {
+    if (!pyProc) throw new Error("Backend stopped");
     try {
       await pingOnce();
       return;
@@ -64,7 +66,7 @@ async function createWindow() {
     height: 760,
     minWidth: 720,
     minHeight: 520,
-    backgroundColor: "#05080f",
+    backgroundColor: "#10191d",
     title: "Джарвис",
     autoHideMenuBar: true,
     show: false, // показываем после загрузки — без «мигания»
@@ -72,7 +74,7 @@ async function createWindow() {
   });
   // Разрешаем микрофон для голосового ввода (без лишних диалогов).
   win.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
-    callback(permission === "media");
+    callback(permission === "media" && wc === win.webContents && wc.getURL() === `http://127.0.0.1:${PORT}/`);
   });
   Menu.setApplicationMenu(null);
 
@@ -88,10 +90,10 @@ async function createWindow() {
     await win.loadURL(
       "data:text/html;charset=utf-8," +
         encodeURIComponent(
-          "<body style='background:#05080f;color:#dbe6f5;font-family:Segoe UI;display:flex;" +
+          "<body style='background:#10191d;color:#f1efe6;font-family:Segoe UI;display:flex;" +
             "align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:10px'>" +
             "<h2>Ядро Джарвиса не запустилось</h2>" +
-            "<p style='color:#8291b8'>Запусти вручную и посмотри ошибку:<br>" +
+            "<p style='color:#a0b0b6'>Запусти вручную и посмотри ошибку:<br>" +
             "<code>.venv\\Scripts\\python.exe -m jarvis web --port 8123</code> в папке проекта</p></body>"
         )
     );

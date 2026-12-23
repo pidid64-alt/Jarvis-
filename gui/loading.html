@@ -1,20 +1,68 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><title>Джарвис запускается…</title>
-<style>
-  body { margin:0; height:100vh; display:flex; align-items:center; justify-content:center;
-         background:radial-gradient(900px 500px at 30% 0%, #0e1a33, #04060d 70%);
-         color:#e6eefc; font:15px "Segoe UI", system-ui; flex-direction:column; gap:18px; }
-  .orb { width:84px; height:84px; border-radius:50%;
-         background:radial-gradient(circle at 32% 28%, #b8f1ff, #2b7fff 58%, #0a1a33);
-         box-shadow:0 0 46px rgba(53,208,255,.5); animation:pulse 2s ease-in-out infinite; }
-  @keyframes pulse { 50% { transform:scale(1.08); } }
-  h2 { letter-spacing:4px; font-weight:600; } h2 b { color:#3fd2ff; }
-  p { color:#8593b8; }
-</style></head>
-<body>
-  <div class="orb"></div>
-  <h2>JAR<b>VIS</b></h2>
-  <p>Просыпаюсь: поднимаю память, инструменты и модель…</p>
-</body>
+  <meta charset="utf-8" /><title>JARVIS 2.0</title>
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      background: #10191d;
+      color: #f1efe6;
+      font:
+        16px 'Segoe UI',
+        sans-serif;
+    }
+    h1 {
+      font:
+        600 32px Bahnschrift,
+        sans-serif;
+      letter-spacing: 5px;
+    }
+    i {
+      margin: auto;
+      width: 5px;
+      height: 36px;
+      background: #e98558;
+      box-shadow:
+        -11px 6px #e98558,
+        11px -6px #e98558;
+      transform: skew(-13deg);
+    }
+    p {
+      color: #a0b0b6;
+      margin: 0;
+    }
+    small {
+      color: #82d6be;
+      margin: 12px;
+      font:
+        14px 'Cascadia Code',
+        monospace;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      i {
+        animation: listen 0.8s infinite alternate;
+      }
+      @keyframes listen {
+        to {
+          scale: 1 0.6;
+        }
+      }
+    }</style
+  ><i></i>
+  <h1>JARVIS</h1>
+  <p role="status">Подключение к локальному серверу…</p>
+  <small></small>
+  <script>
+    const start = Date.now();
+    setInterval(() => {
+      const seconds = Math.floor((Date.now() - start) / 1000);
+      document.querySelector('small').textContent = seconds + ' с';
+      if (seconds > 15)
+        document.querySelector('p').textContent =
+          'Ожидаю запуск ядра и сервисов. Это может занять до трёх минут.';
+    }, 1000);
+  </script>
 </html>

@@ -1,93 +1,131 @@
 <!doctype html>
 <html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Джарвис</title>
-<link rel="stylesheet" href="/static/style.css">
-
-</head>
-<body>
-<div class="blob b1"></div><div class="blob b2"></div>
-<div class="app">
-  <aside class="side">
-    <div class="glass brand">
-      <div class="orb-wrap"><div class="ring"></div><div class="ring"></div><div class="orb"></div></div>
-      <div><h1>JAR<b>VIS</b></h1><small>личный ассистент</small></div>
-    </div>
-    <div class="glass panel">
-      <h2>Система</h2>
-      <div class="row"><span>Модель</span><span id="st-model" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">…</span></div>
-      <div class="row"><span>Инструменты</span><span id="st-tools">…</span></div>
-      <div class="row"><span>Google</span><span id="st-google">…</span></div>
-      <div class="row"><span>Telegram</span><span id="st-tg">…</span></div>
-      <div class="row"><span>Планировщик</span><span id="st-sched">…</span></div>
-    </div>
-    <div class="glass panel">
-      <h2>Действия</h2>
-      <button class="btn" id="reset">🧹 Новый диалог</button>
-      <button class="btn" id="unread">📬 Что на почте?</button>
-      <button class="btn" id="brief">☕ Брифинг</button>
-      <button class="btn" id="settings-btn">⚙️ Настройки</button>
-    </div>
-    <div class="spacer"></div>
-    <div class="glass foot">Подключение: <span id="conn">устанавливается…</span></div>
-  </aside>
-
-  <main class="main">
-    <div id="chat" class="glass">
-      <div class="welcome" id="welcome">
-        <div class="big-orb"></div>
-        <h2>Привет! Я Джарвис</h2>
-        <p>Читаю сайты, ищу в интернете, веду память, пишу письма,<br>напоминаю о делах и управляю программами</p>
-        <div class="chips">
-          <button class="chip">🔎 Найди в интернете…</button>
-          <button class="chip">📬 Что на почте?</button>
-          <button class="chip">⏰ Напомни через 30 минут…</button>
-          <button class="chip">📄 Открой блокнот</button>
-        </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>JARVIS 2.0</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <strong class="brand"><span class="signal"></span>JARVIS <small>2.0</small></strong>
+      <button id="reset" data-icon="plus">Новый диалог</button>
+      <nav aria-label="Быстрые команды">
+        <h2>Быстрые команды</h2>
+        <button data-icon="mail" data-prompt="Что нового на почте?">Проверить почту</button>
+        <button
+          data-icon="sun"
+          data-prompt="Сделай краткий обзор: что на почте и что запланировано?"
+        >
+          Сводка дня
+        </button>
+        <button data-icon="clock" data-draft="Напомни через 30 минут ">Напоминание</button>
+      </nav>
+      <section class="services">
+        <h2>Сервисы</h2>
+        <div>Gmail <span data-service="gmail"></span></div>
+        <div>Telegram <span data-service="telegram"></span></div>
+        <div>Планировщик <span data-service="scheduler"></span></div>
+      </section>
+      <button id="settings-btn" data-icon="gear">Настройки</button>
+    </aside>
+    <main>
+      <header>
+        <span class="signal"></span><span id="conn" role="status">Подключение…</span>
+        <button id="model-btn" data-icon="cube"><span id="st-model">Модель</span>⌄</button>
+      </header>
+      <div id="chat" role="log" aria-label="Диалог">
+        <section id="welcome">
+          <svg id="wave" viewBox="0 0 480 108" aria-hidden="true"></svg>
+          <h1>Чем могу помочь?</h1>
+          <p>Напишите сообщение или включите микрофон</p>
+          <div class="chips">
+            <button data-icon="search" data-draft="Найди в интернете ">Поиск в сети</button>
+            <button data-icon="note" data-prompt="Открой блокнот">Открыть блокнот</button>
+            <button data-icon="star" data-prompt="Что ты умеешь?">Возможности</button>
+          </div>
+        </section>
       </div>
-    </div>
-    <footer>
-      <button id="mic" class="icon-btn" title="Голосовой ввод: нажми, говори, нажми ещё раз">🎙</button>
-      <input id="input" placeholder="Напиши или скажи…" autocomplete="off">
-      <button id="send">➤</button>
-    </footer>
-  </main>
-</div>
-
-<div id="modal" class="modal-back hidden">
-  <div class="modal glass">
-    <h3>⚙️ Настройки</h3>
-
-    <h4>Модель (смена без перезапуска)</h4>
-    <div class="field">
-      <label>Пресет</label>
-      <select id="m-preset"></select>
-    </div>
-    <div class="field"><label>Base URL</label><input id="m-url" placeholder="https://…/v1"></div>
-    <div class="field"><label>Модель</label><input id="m-model" placeholder="имя модели" list="m-models"><datalist id="m-models"></datalist></div>
-    <div class="field"><label>API-ключ (пусто = оставить прежний)</label><input id="m-key" type="password" placeholder="•••••"></div>
-    <div class="why" id="m-hint"></div>
-    <div class="btns"><button class="btn" id="m-apply">Применить модель</button></div>
-    <div class="ok-note" id="m-note"></div>
-
-    <h4>Голос</h4>
-    <div class="toggle"><span>Голосовые ответы</span>
-      <span class="switch"><input type="checkbox" id="set-tts"><span class="slider"></span></span></div>
-    <div class="toggle"><span>Скорость речи</span>
-      <span style="display:flex;align-items:center;gap:8px"><input type="range" id="set-rate" min="120" max="260" step="5" style="width:110px;accent-color:var(--accent)"><span id="rate-val"></span></span></div>
-    <div class="toggle"><span>Отправлять распознанную речь сразу</span>
-      <span class="switch"><input type="checkbox" id="set-autosend"><span class="slider"></span></span></div>
-
-    <div class="modal-btns">
-      <button class="btn" id="set-save">Сохранить голос</button>
-      <button class="btn" id="set-close">Закрыть</button>
-    </div>
-  </div>
-</div>
-
-<script src="/static/app.js"></script>
-
-</body>
+      <footer>
+        <div id="voice" role="status"></div>
+        <div class="composer">
+          <button
+            id="mic"
+            data-icon="mic"
+            aria-label="Включить микрофон"
+            title="Включить микрофон"
+          ></button>
+          <textarea
+            rows="1"
+            id="input"
+            aria-label="Сообщение"
+            placeholder="Спросите Джарвиса…"
+          ></textarea>
+          <button id="send" aria-label="Отправить"></button>
+        </div>
+        <small>Enter для отправки · Shift + Enter для новой строки</small>
+      </footer>
+    </main>
+    <dialog id="modal" aria-labelledby="title">
+      <header>
+        <h1 id="title">Настройки</h1>
+        <button id="set-close" data-icon="close" aria-label="Закрыть"></button>
+      </header>
+      <div class="tabs">
+        <button data-page="model">Модель</button><button data-page="voice-settings">Голос</button
+        ><button data-page="appearance">Вид</button><button data-page="services">Сервисы</button>
+      </div>
+      <section id="model">
+        <label>Провайдер<select id="m-preset"></select></label>
+        <label>Адрес API<input id="m-url" type="url" placeholder="https://…/v1" /></label>
+        <label
+          >Модель<input
+            id="m-model"
+            list="m-models"
+            placeholder="Выберите или введите название" /></label
+        ><datalist id="m-models"></datalist>
+        <label>Ключ API<input id="m-key" type="password" autocomplete="off" /></label>
+        <p id="m-hint"></p>
+        <button class="primary" id="m-apply">Проверить и подключить</button>
+      </section>
+      <section id="voice-settings" hidden>
+        <label><input type="checkbox" id="set-tts" />Озвучивать ответы</label>
+        <label
+          >Скорость речи · <output id="rate-val" for="set-rate"></output> слов/мин<input
+            type="range"
+            id="set-rate"
+            min="120"
+            max="260"
+        /></label>
+        <label
+          ><input type="checkbox" id="set-autosend" />Отправлять сразу после распознавания</label
+        >
+      </section>
+      <section id="appearance" hidden>
+        <label
+          >Размер текста в чате<select id="size">
+            <option value="14">Мелкий</option>
+            <option value="16">Обычный</option>
+            <option value="19">Крупный</option>
+          </select></label
+        >
+        <label><input type="checkbox" id="motion" />Уменьшить движение</label>
+      </section>
+      <section id="services" class="services" hidden>
+        <div>Gmail <span data-service="gmail"></span></div>
+        <div>Telegram <span data-service="telegram"></span></div>
+        <div>Планировщик <span data-service="scheduler"></span></div>
+        <div>Google OAuth <span data-service="google"></span></div>
+        <div>Доступно инструментов <span id="st-tools"></span></div>
+        <p>
+          Подключения настраиваются в файлах .env и config/connectors.yaml. После изменений
+          перезапустите Джарвиса.
+        </p>
+        <button id="refresh" data-icon="refresh">Обновить статус</button>
+      </section>
+      <button class="primary" id="set-save" hidden>Сохранить</button>
+      <p id="m-note" role="status"></p>
+    </dialog>
+  </body>
 </html>
