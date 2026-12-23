@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Джарвис</title>
+<link rel="stylesheet" href="/static/style.css">
+
+</head>
+<body>
+<div class="blob b1"></div><div class="blob b2"></div>
+<div class="app">
+  <aside class="side">
+    <div class="glass brand">
+      <div class="orb-wrap"><div class="ring"></div><div class="ring"></div><div class="orb"></div></div>
+      <div><h1>JAR<b>VIS</b></h1><small>личный ассистент</small></div>
+    </div>
+    <div class="glass panel">
+      <h2>Система</h2>
+      <div class="row"><span>Модель</span><span id="st-model" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">…</span></div>
+      <div class="row"><span>Инструменты</span><span id="st-tools">…</span></div>
+      <div class="row"><span>Google</span><span id="st-google">…</span></div>
+      <div class="row"><span>Telegram</span><span id="st-tg">…</span></div>
+      <div class="row"><span>Планировщик</span><span id="st-sched">…</span></div>
+    </div>
+    <div class="glass panel">
+      <h2>Действия</h2>
+      <button class="btn" id="reset">🧹 Новый диалог</button>
+      <button class="btn" id="unread">📬 Что на почте?</button>
+      <button class="btn" id="brief">☕ Брифинг</button>
+      <button class="btn" id="settings-btn">⚙️ Настройки</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="glass foot">Подключение: <span id="conn">устанавливается…</span></div>
+  </aside>
+
+  <main class="main">
+    <div id="chat" class="glass">
+      <div class="welcome" id="welcome">
+        <div class="big-orb"></div>
+        <h2>Привет! Я Джарвис</h2>
+        <p>Читаю сайты, ищу в интернете, веду память, пишу письма,<br>напоминаю о делах и управляю программами</p>
+        <div class="chips">
+          <button class="chip">🔎 Найди в интернете…</button>
+          <button class="chip">📬 Что на почте?</button>
+          <button class="chip">⏰ Напомни через 30 минут…</button>
+          <button class="chip">📄 Открой блокнот</button>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <button id="mic" class="icon-btn" title="Голосовой ввод: нажми, говори, нажми ещё раз">🎙</button>
+      <input id="input" placeholder="Напиши или скажи…" autocomplete="off">
+      <button id="send">➤</button>
+    </footer>
+  </main>
+</div>
+
+<div id="modal" class="modal-back hidden">
+  <div class="modal glass">
+    <h3>⚙️ Настройки</h3>
+
+    <h4>Модель (смена без перезапуска)</h4>
+    <div class="field">
+      <label>Пресет</label>
+      <select id="m-preset"></select>
+    </div>
+    <div class="field"><label>Base URL</label><input id="m-url" placeholder="https://…/v1"></div>
+    <div class="field"><label>Модель</label><input id="m-model" placeholder="имя модели" list="m-models"><datalist id="m-models"></datalist></div>
+    <div class="field"><label>API-ключ (пусто = оставить прежний)</label><input id="m-key" type="password" placeholder="•••••"></div>
+    <div class="why" id="m-hint"></div>
+    <div class="btns"><button class="btn" id="m-apply">Применить модель</button></div>
+    <div class="ok-note" id="m-note"></div>
+
+    <h4>Голос</h4>
+    <div class="toggle"><span>Голосовые ответы</span>
+      <span class="switch"><input type="checkbox" id="set-tts"><span class="slider"></span></span></div>
+    <div class="toggle"><span>Скорость речи</span>
+      <span style="display:flex;align-items:center;gap:8px"><input type="range" id="set-rate" min="120" max="260" step="5" style="width:110px;accent-color:var(--accent)"><span id="rate-val"></span></span></div>
+    <div class="toggle"><span>Отправлять распознанную речь сразу</span>
+      <span class="switch"><input type="checkbox" id="set-autosend"><span class="slider"></span></span></div>
+
+    <div class="modal-btns">
+      <button class="btn" id="set-save">Сохранить голос</button>
+      <button class="btn" id="set-close">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+
+</body>
+</html>
