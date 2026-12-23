@@ -148,6 +148,7 @@ function setBusy(v) {
   send.setAttribute('aria-label', send.title);
   send.classList.toggle('stop', v);
   $('reset').disabled = v;
+  showSpeech(speechState);
   if (!v) chat.querySelector('.dots')?.remove();
 }
 const es = new EventSource('/api/events');
@@ -158,6 +159,7 @@ es.onopen = async () => {
   if (busy) dots();
   refreshStatus();
   applySettings(await api('settings'));
+  showSpeech(await api('speech'));
 };
 es.onerror = () => ($('conn').textContent = 'Переподключение…');
 es.onmessage = (e) => {
@@ -188,6 +190,9 @@ es.onmessage = (e) => {
     case 'reset':
       chat.querySelectorAll(':scope > :not(#welcome)').forEach((el) => el.remove());
       $('welcome').hidden = false;
+      break;
+    case 'speech':
+      showSpeech(ev);
       break;
     case 'settings':
       applySettings(ev.settings);
@@ -368,7 +373,7 @@ micBtn.onclick = async () => {
   document.body.classList.remove('listening');
   try {
     if (stopping) await stopRec();
-    else await startRec();
+    else if (await stopSpeech()) await startRec();
   } catch {
     media?.stream.getTracks().forEach((t) => t.stop());
     if (media?.ctx?.state === 'running') media.ctx.close();
@@ -377,16 +382,80 @@ micBtn.onclick = async () => {
       : 'Проверьте доступ к микрофону';
   } finally {
     micBtn.disabled = false;
+    showSpeech(speechState);
     document.body.classList.toggle('listening', recording);
     micBtn.title = recording ? 'Завершить запись' : 'Включить микрофон';
     micBtn.setAttribute('aria-label', micBtn.title);
   }
 };
+// The server owns one speaker. Other windows receive its state over the event stream.
+let speechState = { state: 'idle' };
+let voicesInstalled = false;
+let voiceReady = false;
+function showSpeech(status) {
+  speechState = status;
+  const active = ['preparing', 'speaking'].includes(status.state);
+  const speaking = status.state === 'speaking';
+  const preview = active && status.preview;
+  const warning =
+    status.state === 'error' ? 'Не удалось озвучить текст. Проверьте устройство вывода звука.' : '';
+  $('playback').hidden = !active && !(warning && !status.preview);
+  $('speech-stop').hidden = !active;
+  $('playback-label').textContent =
+    warning ||
+    (!speaking ? 'Готовлю голос…' : status.fallback ? 'Голос Windows' : 'Джарвис говорит');
+  $('playback').classList.toggle('speaking', speaking);
+  $('preview').classList.toggle('active', active);
+  $('preview').classList.toggle('speaking', speaking);
+  $('preview').disabled = !voiceReady || (!active && (busy || recording || micBtn.disabled));
+  $('preview-label').textContent = active
+    ? preview && !speaking
+      ? 'Отменить подготовку'
+      : 'Остановить озвучку'
+    : 'Послушать на двух языках';
+  $('speech-note').textContent =
+    warning || (status.fallback ? 'Используется системный голос.' : '');
+}
+async function stopSpeech() {
+  try {
+    await api('speech/stop', {});
+    return true;
+  } catch {
+    $('voice').textContent = 'Не удалось остановить озвучку';
+    return false;
+  }
+}
+$('speech-stop').onclick = stopSpeech;
+$('preview').onclick = async () => {
+  if (['preparing', 'speaking'].includes(speechState.state)) return stopSpeech();
+  $('preview').disabled = true;
+  try {
+    await api('speech/preview', {
+      tts_voice: $('set-voice').value,
+      tts_rate: Number($('set-rate').value),
+    });
+  } catch (e) {
+    $('speech-note').textContent = e.message;
+  } finally {
+    $('preview').disabled = false;
+  }
+};
+function voiceDescription() {
+  $('speech-description').textContent =
+    $('set-voice').value === 'calm' && !voicesInstalled
+      ? 'Нейроголоса не установлены. Будут использованы голоса Windows.'
+      : 'Автовыбор языка · Русский и английский · Офлайн';
+}
+$('set-voice').onchange = voiceDescription;
+function endPreview() {
+  if (speechState.preview && speechState.state !== 'error') stopSpeech();
+}
 function note(message = '', error = false) {
   $('m-note').textContent = message;
   $('m-note').classList.toggle('bad', error);
 }
 function page(name) {
+  if (name !== 'voice-settings') endPreview();
   document.querySelectorAll('[data-page]').forEach((b) => {
     const active = b.dataset.page === name;
     $(b.dataset.page).hidden = !active;
@@ -420,14 +489,30 @@ $('m-url').oninput = () => {
   $('m-key').value = '';
   hint();
 };
-$('set-rate').oninput = () => ($('rate-val').value = $('set-rate').value);
+$('set-rate').oninput = () => {
+  const speed = (Number($('set-rate').value) / 185).toFixed(2).replace('.', ',') + '×';
+  $('rate-val').value = speed;
+  $('set-rate').setAttribute('aria-valuetext', speed);
+};
 $('settings-btn').onclick = $('model-btn').onclick = async () => {
   page('model');
   modal.showModal();
   note('Загрузка…');
+  voiceReady = false;
+  $('preview').disabled = true;
   $('set-save').disabled = $('m-apply').disabled = true;
   try {
-    const [s, data] = await Promise.all([api('settings'), api('model'), refreshStatus()]);
+    const [s, data, speech] = await Promise.all([
+      api('settings'),
+      api('model'),
+      api('speech'),
+      refreshStatus(),
+    ]);
+    $('set-voice').value = s.tts_voice;
+    voicesInstalled = speech.installed;
+    voiceReady = true;
+    voiceDescription();
+    showSpeech(speech);
     $('set-tts').checked = s.tts_enabled;
     $('set-autosend').checked = s.voice_autosend;
     $('set-rate').value = s.tts_rate;
@@ -476,6 +561,7 @@ $('set-save').onclick = async () => {
   try {
     const result = await api('settings', {
       tts_enabled: $('set-tts').checked,
+      tts_voice: $('set-voice').value,
       tts_rate: Number($('set-rate').value),
       voice_autosend: $('set-autosend').checked,
       font_size: Number($('size').value),
@@ -489,6 +575,7 @@ $('set-save').onclick = async () => {
 };
 $('set-close').onclick = () => modal.close();
 modal.onclose = () => {
+  endPreview();
   $('m-key').value = '';
   input.focus();
 };

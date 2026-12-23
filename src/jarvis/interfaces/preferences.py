@@ -6,9 +6,12 @@ from tempfile import NamedTemporaryFile
 
 import httpx
 
+from jarvis.speech import PROFILES
+
 DEFAULTS = {
     "tts_enabled": True,
     "tts_rate": 185,
+    "tts_voice": "calm",
     "voice_autosend": True,
     "font_size": 16,
     "reduced_motion": False,
@@ -21,6 +24,8 @@ DEFAULTS = {
 def valid(name, value):
     if name not in DEFAULTS or type(value) is not type(DEFAULTS[name]):
         return False
+    if name == "tts_voice":
+        return value in PROFILES
     if name == "tts_rate":
         return 120 <= value <= 260
     if name == "font_size":

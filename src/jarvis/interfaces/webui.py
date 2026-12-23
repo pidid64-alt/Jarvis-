@@ -13,6 +13,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
+from jarvis import speech
 from jarvis.core.tools.base import ConfirmRequest
 from jarvis.interfaces.preferences import (
     DEFAULTS,
@@ -149,6 +150,84 @@ def _make_observer(hub: WebHub):
     return observer
 
 
+class SpeechController:
+    """One interruptible Windows speaker shared by the connected clients."""
+
+    def __init__(self, hub: WebHub, data_dir: Path):
+        self.hub = hub
+        self.data_dir = data_dir
+        self.task: asyncio.Task | None = None
+        self.warming: asyncio.Task | None = None
+        self.status = {"state": "idle", "preview": False, "fallback": False}
+        self.release: asyncio.TimerHandle | None = None
+
+    def _update(self, state: str, preview: bool = False, fallback: bool = False):
+        status = {"state": state, "preview": preview, "fallback": fallback}
+        if self.status != status:
+            self.status = status
+            self.hub.publish_nowait({"type": "speech", **status})
+
+    def prepare(self, question: str, prefs: dict):
+        if not (
+            prefs["tts_enabled"]
+            and prefs["tts_voice"] == "calm"
+            and speech.installed(self.data_dir)
+        ):
+            return
+        if self.warming is None or self.warming.done():
+            language, _ = next(speech.speech_parts(question[:600]), ("ru", ""))
+            self.warming = asyncio.create_task(
+                asyncio.to_thread(speech.warm_up, self.data_dir, language)
+            )
+        self._release_later()
+
+    def _release_later(self):
+        if self.release:
+            self.release.cancel()
+        self.release = asyncio.get_running_loop().call_later(180, speech.release_models)
+
+    def stop(self) -> asyncio.Task | None:
+        task, self.task = self.task, None
+        if task is not None:
+            task.cancel()
+        self._update("idle")
+        return task
+
+    def play(self, text: str, prefs: dict, *, preview: bool = False):
+        self.stop()
+        if self.release:
+            self.release.cancel()
+        self._update("preparing", preview)
+
+        async def run():
+            task = asyncio.current_task()
+
+            def started(fallback: bool):
+                if self.task is task:
+                    self._update("speaking", preview, fallback)
+
+            result = "idle"
+            try:
+                await speech.speak(
+                    text,
+                    prefs["tts_rate"],
+                    profile=prefs["tts_voice"],
+                    data_dir=self.data_dir,
+                    started=started,
+                )
+            except Exception as exc:
+                log.warning("Speech playback failed (%s)", type(exc).__name__)
+                result = "error"
+            finally:
+                if self.task is task:
+                    self.task = None
+                    self._update(result, preview if result == "error" else False)
+                if self.task is None:
+                    self._release_later()
+
+        self.task = asyncio.create_task(run())
+
+
 def create_app(runtime: Runtime) -> FastAPI:
     app = FastAPI(title="Jarvis Web UI")
     hub = WebHub()
@@ -158,6 +237,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     }
 
     settings = runtime.settings
+    speaker = SpeechController(hub, settings.data_dir)
 
     def _current_model() -> dict:
         saved_base = state["settings"].get("llm_base_url")
@@ -205,6 +285,34 @@ def create_app(runtime: Runtime) -> FastAPI:
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @app.get("/api/speech")
+    async def speech_status() -> JSONResponse:
+        return JSONResponse({**speaker.status, "installed": speech.installed(settings.data_dir)})
+
+    @app.post("/api/speech/preview")
+    async def speech_preview(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Некорректный JSON") from None
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"tts_voice", "tts_rate"}
+            or not all(valid(k, v) for k, v in payload.items())
+        ):
+            raise HTTPException(400, "Проверьте голос и скорость речи")
+        if hub.busy:
+            return JSONResponse({"message": "Дождитесь ответа Джарвиса"}, status_code=409)
+        speaker.play(speech.PREVIEW, payload, preview=True)
+        return JSONResponse({"status": "ok"})
+
+    @app.post("/api/speech/stop")
+    async def stop_speech() -> JSONResponse:
+        task = speaker.stop()
+        if task:
+            await asyncio.gather(task, return_exceptions=True)
+        return JSONResponse({"status": "ok"})
+
     @app.post("/api/chat")
     async def chat(request: Request) -> JSONResponse:
         try:
@@ -218,6 +326,8 @@ def create_app(runtime: Runtime) -> FastAPI:
             return JSONResponse({"status": "error", "message": "пустой запрос"}, status_code=400)
         if hub.busy:
             return JSONResponse({"status": "busy"}, status_code=409)
+        speaker.stop()
+        speaker.prepare(text, state["settings"])
         hub.busy = True
 
         async def run() -> None:
@@ -235,15 +345,8 @@ def create_app(runtime: Runtime) -> FastAPI:
                     if secret and secret != "local":
                         answer = answer.replace(secret, "[скрыто]")
                 await hub.publish({"type": "answer", "text": answer})
-                # Озвучка ответа, если включена в настройках.
-                if state["settings"].get("tts_enabled"):
-                    from jarvis.voice import clean_for_speech, speak
-
-                    spoken = clean_for_speech(answer)
-                    if spoken:
-                        asyncio.create_task(
-                            speak(spoken, rate=int(state["settings"].get("tts_rate", 185)))
-                        )
+                if state["settings"]["tts_enabled"]:
+                    speaker.play(answer, state["settings"])
             except asyncio.CancelledError:
                 # Остановлено пользователем — сообщаем и выходим без «ошибки».
                 hub.publish_nowait({"type": "stopped"})
@@ -265,6 +368,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     @app.post("/api/stop")
     async def stop() -> JSONResponse:
         """Остановить текущую генерацию (кнопка ⏹ в чате)."""
+        speaker.stop()
         task = state.get("task")
         was_running = task is not None and not task.done()
         if was_running:
@@ -285,6 +389,7 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     @app.post("/api/reset")
     async def reset() -> JSONResponse:
+        speaker.stop()
         state["session"] = f"web-{uuid.uuid4().hex[:8]}"
         await hub.publish({"type": "reset"})
         return JSONResponse({"status": "ok"})
@@ -308,6 +413,8 @@ def create_app(runtime: Runtime) -> FastAPI:
         if not all(valid(k, v) for k, v in values.items()):
             raise HTTPException(400, "Некорректное значение")
         state["settings"] = save_preferences(settings.data_dir, values)
+        if not state["settings"]["tts_enabled"] or speaker.status["preview"]:
+            speaker.stop()
         await hub.publish({"type": "settings", "settings": public_settings()})
         return JSONResponse({"status": "ok", "settings": public_settings()})
 

@@ -1,9 +1,4 @@
-"""Голос Джарвиса: озвучка (TTS) и распознавание речи (STT) — локально и бесплатно.
-
-TTS: Windows SAPI через pyttsx3 (русский голос Microsoft Irina, если
-языковой пакет установлен). STT: Vosk — офлайн-модель ~45 МБ, работает
-на слабом CPU. Модель скачивается автоматически при первом использовании.
-"""
+"""Voice facade for local bilingual speech and offline Vosk transcription."""
 
 from __future__ import annotations
 
@@ -11,11 +6,14 @@ import asyncio
 import io
 import json
 import logging
-import re
 import urllib.request
 import wave
 import zipfile
 from pathlib import Path
+
+from jarvis.speech import clean_for_speech, speak, speak_sync
+
+__all__ = ["clean_for_speech", "speak", "speak_sync", "transcribe_wav", "transcribe_wav_sync"]
 
 log = logging.getLogger("jarvis.voice")
 
@@ -25,54 +23,8 @@ _VOSK_DIRNAME = "vosk-model-small-ru-0.22"
 _model = None  # кеш Vosk-модели
 
 
-# ---------- TTS: говорить ----------
-
-def _pick_russian_voice(engine) -> str | None:
-    for voice in engine.getProperty("voices"):
-        name = (voice.name or "").lower()
-        langs = str(getattr(voice, "languages", "") or "").lower()
-        if "irina" in name or "russian" in name or "ru-ru" in langs:
-            return voice.id
-    return None
-
-
-def speak_sync(text: str, rate: int = 185) -> bool:
-    """Озвучивает текст через SAPI. False — TTS недоступен."""
-    try:
-        import pyttsx3
-
-        engine = pyttsx3.init()
-        voice_id = _pick_russian_voice(engine)
-        if voice_id:
-            engine.setProperty("voice", voice_id)
-        engine.setProperty("rate", rate)
-        engine.say(text)
-        engine.runAndWait()
-        return True
-    except Exception as e:
-        log.warning("TTS не сработал: %s", e)
-        return False
-
-
-async def speak(text: str, rate: int = 185) -> bool:
-    return await asyncio.to_thread(speak_sync, text, rate)
-
-
-def clean_for_speech(text: str, limit: int = 600) -> str:
-    """Убирает markdown и мусор перед озвучкой."""
-    cleaned = re.sub(r"<untrusted[^>]*>.*?</untrusted>", "", text, flags=re.DOTALL)
-    cleaned = re.sub(r"```.*?```", " (код) ", cleaned, flags=re.DOTALL)
-    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
-    cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
-    cleaned = re.sub(r"https?://\S+", " (ссылка) ", cleaned)
-    cleaned = re.sub(r"[#*_>|]", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if len(cleaned) > limit:
-        cleaned = cleaned[:limit].rsplit(" ", 1)[0] + "…"
-    return cleaned
-
-
 # ---------- STT: распознавать речь ----------
+
 
 def _model_dir(data_dir: Path) -> Path:
     return Path(data_dir) / _VOSK_DIRNAME

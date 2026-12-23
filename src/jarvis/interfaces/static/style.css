@@ -436,6 +436,10 @@ dialog h1 {
 .tabs button {
   padding: 9px 2.5%;
 }
+.tabs [aria-pressed='true'] {
+  color: var(--mint);
+  background: #203934;
+}
 dialog section {
   padding: 4px 0 12px;
 }
@@ -471,6 +475,113 @@ dialog p {
 .bad,
 #m-note.bad {
   color: #ffa582;
+}
+/* Voice preview and the active reply share the same playback indicator. */
+#voice-settings label[for='set-voice'] {
+  margin-bottom: 6px;
+}
+#voice-settings select {
+  width: 100%;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+#voice-settings .speech-speed,
+#playback {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.speech-speed {
+  justify-content: space-between;
+  margin: 18px 0 0;
+}
+#rate-val {
+  font: 13px var(--mono);
+}
+#voice-settings #set-rate {
+  background: none;
+  border: 0;
+  margin: 4px 0 12px;
+  padding: 0;
+  height: 24px;
+  cursor: pointer;
+}
+#preview {
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+  color: var(--mint);
+  border: 1px solid #34564f;
+  background: #162d2b;
+}
+#preview:hover {
+  background: #24433e;
+}
+#preview.active {
+  border-color: #8e624d;
+  color: #ffa582;
+  background: #332925;
+}
+#speech-note:empty {
+  display: none;
+}
+#speech-note {
+  color: var(--orange);
+}
+#voice-settings .autosend {
+  margin: 18px 0 0;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+#playback {
+  justify-content: center;
+  margin: 0 auto 8px;
+  font-size: 14px;
+  color: var(--mint);
+}
+#speech-stop {
+  padding: 5px 10px;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 13px;
+}
+#speech-stop svg {
+  width: 14px;
+  height: 14px;
+}
+.meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+}
+.meter i {
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.meter i:nth-child(2) {
+  height: 13px;
+  animation-delay: -0.18s;
+}
+.meter i:nth-child(3) {
+  height: 20px;
+  animation-delay: -0.34s;
+}
+.meter i:nth-child(4) {
+  height: 11px;
+  animation-delay: -0.1s;
+}
+.meter i:last-child {
+  animation-delay: -0.24s;
+}
+.speaking .meter i {
+  animation-name: pulse;
+  animation-duration: 0.36s;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
 }
 @media (max-width: 900px) {
   aside {
@@ -537,6 +648,34 @@ dialog p {
   }
   footer {
     padding-bottom: 12px;
+  }
+}
+@media (max-height: 625px) {
+  dialog:has(#voice-settings:not([hidden])) header {
+    min-height: 52px;
+  }
+  dialog:has(#voice-settings:not([hidden])) .tabs {
+    padding-bottom: 6px;
+  }
+  #voice-settings {
+    padding: 2px 0 8px;
+  }
+  #voice-settings label {
+    margin: 8px 0;
+  }
+  #voice-settings .autosend {
+    padding-top: 8px;
+    margin-bottom: 0;
+  }
+  #voice-settings #set-rate {
+    margin: 2px 0 6px;
+  }
+  #preview {
+    min-height: 40px;
+    padding: 8px;
+  }
+  #speech-description {
+    margin: 6px 0 8px;
   }
 }
 .reduced *,

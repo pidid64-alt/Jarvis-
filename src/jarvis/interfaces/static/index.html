@@ -48,6 +48,11 @@
         </section>
       </div>
       <footer>
+        <div id="playback" hidden>
+          <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span id="playback-label" role="status"></span>
+          <button id="speech-stop" data-icon="stop" aria-label="Остановить озвучку">Стоп</button>
+        </div>
         <div id="voice" role="status"></div>
         <div class="composer">
           <button
@@ -91,15 +96,25 @@
       </section>
       <section id="voice-settings" hidden>
         <label><input type="checkbox" id="set-tts" />Озвучивать ответы</label>
-        <label
-          >Скорость речи · <output id="rate-val" for="set-rate"></output> слов/мин<input
-            type="range"
-            id="set-rate"
-            min="120"
-            max="260"
-        /></label>
-        <label
-          ><input type="checkbox" id="set-autosend" />Отправлять сразу после распознавания</label
+        <label for="set-voice">Голос Джарвиса</label>
+        <select id="set-voice" aria-describedby="speech-description">
+          <option value="calm">Спокойный мужской · RU + EN</option>
+          <option value="windows">Мужской · Windows</option>
+          <option value="classic">Женский · Windows</option>
+        </select>
+        <p id="speech-description">Русский и английский переключаются автоматически.</p>
+        <label for="set-rate" class="speech-speed"
+          >Скорость речи
+          <output id="rate-val" for="set-rate"></output>
+        </label>
+        <input type="range" id="set-rate" min="120" max="260" />
+        <button id="preview" disabled>
+          <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span id="preview-label">Послушать на двух языках</span>
+        </button>
+        <p id="speech-note" role="status"></p>
+        <label class="autosend"
+          ><input type="checkbox" id="set-autosend" />Сразу отправлять текст с микрофона</label
         >
       </section>
       <section id="appearance" hidden>
