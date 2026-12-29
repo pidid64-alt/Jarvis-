@@ -14,7 +14,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from jarvis import speech
-from jarvis.core.tools.base import ConfirmRequest
+from jarvis.core.tools.base import ConfirmRequest, Tool
+from jarvis.core.tools.builtin.system import execute_quick_command
 from jarvis.interfaces.preferences import (
     DEFAULTS,
     key_for,
@@ -228,6 +229,71 @@ class SpeechController:
         self.task = asyncio.create_task(run())
 
 
+class VoiceController:
+    """Own the optional continuous microphone without blocking the web loop."""
+
+    def __init__(self, hub: WebHub, data_dir: Path, speaker=None):
+        self.hub = hub
+        self.data_dir = data_dir
+        self.speaker = speaker
+        self.runtime = None
+
+    @property
+    def running(self) -> bool:
+        return bool(self.runtime and self.runtime.running)
+
+    def start(self, prefs: dict) -> None:
+        if self.running:
+            return
+        from jarvis.voice_id import VoiceID, VoiceIDConfig
+        from jarvis.voice_runtime import VoiceRuntime
+
+        loop = asyncio.get_running_loop()
+        voice_id = None
+        if prefs.get("voice_id_enabled", False):
+            voice_id = VoiceID(
+                self.data_dir,
+                VoiceIDConfig(
+                    enabled=True,
+                    threshold=float(prefs.get("voice_id_threshold", 0.55)),
+                ),
+            )
+
+        def on_text(text: str) -> None:
+            loop.call_soon_threadsafe(
+                self.hub.publish_nowait, {"type": "voice_command", "text": text}
+            )
+
+        def on_error(message: str) -> None:
+            loop.call_soon_threadsafe(
+                self.hub.publish_nowait, {"type": "voice_error", "message": message}
+            )
+
+        def on_interrupt() -> None:
+            if self.speaker is not None:
+                loop.call_soon_threadsafe(self.speaker.stop)
+
+        self.runtime = VoiceRuntime(
+            self.data_dir,
+            language=prefs.get("speech_language", "ru"),
+            wake_word="jarvis",
+            wake_word_enabled=prefs.get("wake_word_enabled", True),
+            voice_id=voice_id,
+            on_text=on_text,
+            on_error=on_error,
+            on_interrupt=on_interrupt,
+        )
+        self.runtime.start()
+
+    async def stop(self) -> None:
+        runtime, self.runtime = self.runtime, None
+        if runtime is not None:
+            await asyncio.to_thread(runtime.stop)
+
+    def status(self) -> dict:
+        return {"running": self.running, "continuous": self.running}
+
+
 def create_app(runtime: Runtime) -> FastAPI:
     app = FastAPI(title="Jarvis Web UI")
     hub = WebHub()
@@ -238,6 +304,7 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     settings = runtime.settings
     speaker = SpeechController(hub, settings.data_dir)
+    voice_controller = VoiceController(hub, settings.data_dir, speaker)
 
     def _current_model() -> dict:
         saved_base = state["settings"].get("llm_base_url")
@@ -263,6 +330,19 @@ def create_app(runtime: Runtime) -> FastAPI:
         "scheduler": runtime.scheduler is not None,
     }
 
+    def capability_tool(name: str, side_effect: str = "high_stakes") -> Tool:
+        async def handler(_args: dict):
+            return None
+
+        return Tool(
+            name=name,
+            description="JARVIS capability confirmation",
+            parameters={"type": "object", "properties": {}},
+            handler=handler,
+            side_effect=side_effect,  # type: ignore[arg-type]
+            source="capability",
+        )
+
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(_STATIC_DIR / "index.html", media_type="text/html")
@@ -276,6 +356,17 @@ def create_app(runtime: Runtime) -> FastAPI:
     @app.get("/api/status")
     async def status() -> JSONResponse:
         return JSONResponse({"busy": hub.busy, **info})
+
+    @app.get("/api/capabilities")
+    async def capabilities() -> JSONResponse:
+        return JSONResponse(
+            {
+                "pilot": getattr(runtime, "pilot", None) is not None,
+                "vision": getattr(runtime, "vision", None) is not None,
+                "devices": getattr(runtime, "device_manager", None) is not None,
+                "continuous_voice": voice_controller.running,
+            }
+        )
 
     @app.get("/api/events")
     async def events(request: Request) -> StreamingResponse:
@@ -321,6 +412,10 @@ def create_app(runtime: Runtime) -> FastAPI:
             return JSONResponse(
                 {"status": "error", "message": "некорректный JSON (нужен UTF-8)"}, status_code=400
             )
+        if not isinstance(payload, dict):
+            return JSONResponse(
+                {"status": "error", "message": "JSON object required"}, status_code=400
+            )
         text = str(payload.get("text", "")).strip()
         if not text:
             return JSONResponse({"status": "error", "message": "пустой запрос"}, status_code=400)
@@ -333,13 +428,19 @@ def create_app(runtime: Runtime) -> FastAPI:
         async def run() -> None:
             try:
                 await hub.publish({"type": "thinking"})
-                assert runtime.agent is not None
-                runtime.agent._confirmer = hub.confirm
                 runtime.registry._observer = _make_observer(hub)
+                if runtime.agent is not None:
+                    runtime.agent._confirmer = hub.confirm
                 try:
-                    answer = await runtime.agent.handle(text, state["session"])
+                    quick = await execute_quick_command(text, runtime.registry, hub.confirm)
+                    if quick is not None:
+                        answer = quick.output
+                    else:
+                        assert runtime.agent is not None
+                        answer = await runtime.agent.handle(text, state["session"])
                 finally:
-                    runtime.agent._confirmer = None
+                    if runtime.agent is not None:
+                        runtime.agent._confirmer = None
                     runtime.registry._observer = None
                 for secret in (state["settings"]["llm_api_key"], settings.llm_api_key):
                     if secret and secret != "local":
@@ -367,12 +468,18 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     @app.post("/api/stop")
     async def stop() -> JSONResponse:
-        """Остановить текущую генерацию (кнопка ⏹ в чате)."""
+        """Stop generation, Pilot, and the optional continuous microphone."""
         speaker.stop()
-        task = state.get("task")
-        was_running = task is not None and not task.done()
-        if was_running:
+        await voice_controller.stop()
+        pilot = getattr(runtime, "pilot", None)
+        stop_pilot = getattr(pilot, "stop", None)
+        if callable(stop_pilot):
+            stop_pilot()
+        tasks = [state.get(key) for key in ("task", "pilot_task", "vision_task")]
+        running_tasks = [task for task in tasks if task is not None and not task.done()]
+        for task in running_tasks:
             task.cancel()
+        was_running = bool(running_tasks)
         # Ожидающие подтверждения тоже закрываем как «отклонено».
         for request_id in list(hub.pending):
             hub.resolve(request_id, False)
@@ -415,6 +522,20 @@ def create_app(runtime: Runtime) -> FastAPI:
         state["settings"] = save_preferences(settings.data_dir, values)
         if not state["settings"]["tts_enabled"] or speaker.status["preview"]:
             speaker.stop()
+        voice_keys = {
+            "continuous_listening",
+            "speech_language",
+            "wake_word_enabled",
+            "voice_id_enabled",
+            "voice_id_threshold",
+        }
+        if "continuous_listening" in values and not state["settings"]["continuous_listening"]:
+            await voice_controller.stop()
+        elif voice_controller.running and voice_keys.intersection(values):
+            await voice_controller.stop()
+            voice_controller.start(state["settings"])
+        elif state["settings"]["continuous_listening"] and "continuous_listening" in values:
+            voice_controller.start(state["settings"])
         await hub.publish({"type": "settings", "settings": public_settings()})
         return JSONResponse({"status": "ok", "settings": public_settings()})
 
@@ -504,6 +625,169 @@ def create_app(runtime: Runtime) -> FastAPI:
         await hub.publish({"type": "model_changed", "model": model})
         return JSONResponse({"status": "ok", "model": model})
 
+    @app.post("/api/pilot")
+    async def pilot_endpoint(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        task = str(payload.get("task", "")).strip() if isinstance(payload, dict) else ""
+        if not task or len(task) > 4000:
+            raise HTTPException(400, "Pilot task must contain 1–4000 characters")
+        if hub.busy:
+            return JSONResponse({"status": "busy"}, status_code=409)
+        hub.busy = True
+
+        async def run_pilot() -> None:
+            engine = getattr(runtime, "pilot", None)
+            previous_confirmer = None
+            try:
+                approved = await hub.confirm(
+                    ConfirmRequest(
+                        tool=capability_tool("pilot_run"),
+                        args={"task": task},
+                        reason="Pilot will observe the PC and perform bounded desktop actions",
+                    )
+                )
+                if not approved:
+                    await hub.publish({"type": "answer", "text": "Pilot action was declined"})
+                    return
+                if engine is None:
+                    from jarvis.pilot.engine import PilotEngine
+
+                    config = runtime.config.pilot.model_copy(update={"enabled": True})
+                    engine = PilotEngine(
+                        llm=runtime.llm,
+                        config=config,
+                        confirmer=hub.confirm,
+                        audit=getattr(runtime, "audit", None),
+                    )
+                    runtime.pilot = engine
+                engine.config.enabled = True
+                previous_confirmer = engine._confirmer
+                engine.set_confirmer(hub.confirm)
+                result = await engine.run(task)
+                await hub.publish(
+                    {
+                        "type": "answer",
+                        "text": f"[{result.status}] {result.message} (steps: {result.steps})",
+                    }
+                )
+            except asyncio.CancelledError:
+                await hub.publish({"type": "stopped"})
+            except Exception:
+                log.exception("Pilot web request failed")
+                await hub.publish({"type": "answer", "text": "Pilot could not complete the request"})
+            finally:
+                if engine is not None:
+                    engine.set_confirmer(previous_confirmer)
+                hub.busy = False
+
+        state["pilot_task"] = asyncio.create_task(run_pilot())
+        return JSONResponse({"status": "ok"})
+
+    @app.post("/api/vision")
+    async def vision_endpoint(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "JSON object required")
+        question = str(payload.get("question", "")).strip()
+        source = str(payload.get("source", "image"))
+        encoded = payload.get("image")
+        if not question or len(question) > 1000 or source not in {"image", "screen", "window", "camera"}:
+            raise HTTPException(400, "Invalid vision request")
+        if hub.busy:
+            return JSONResponse({"status": "busy"}, status_code=409)
+        hub.busy = True
+
+        async def run_vision() -> None:
+            engine = getattr(runtime, "vision", None)
+            try:
+                if engine is None:
+                    from jarvis.vision.engine import VisionEngine
+
+                    engine = VisionEngine(
+                        runtime.config.vision,
+                        base_url=settings.vision_base_url,
+                        api_key=settings.vision_api_key,
+                        model=settings.vision_model,
+                        timeout=settings.vision_timeout,
+                    )
+                    runtime.vision = engine
+                if not engine.config.local_only:
+                    approved = await hub.confirm(
+                        ConfirmRequest(
+                            tool=capability_tool("vision_ask", "outbound"),
+                            args={"question": question, "source": source, "cloud": True},
+                            reason="The image will be sent to the configured vision provider",
+                        )
+                    )
+                    if not approved:
+                        await hub.publish({"type": "answer", "text": "Vision request was declined"})
+                        return
+                if encoded:
+                    from jarvis.vision.capture import decode_base64_image
+
+                    image = decode_base64_image(str(encoded), max_bytes=engine.config.max_image_bytes)
+                else:
+                    from jarvis.vision.capture import capture_active_window, capture_camera, capture_screen
+
+                    capture = {
+                        "screen": capture_screen,
+                        "window": capture_active_window,
+                        "camera": capture_camera,
+                    }.get(source)
+                    if capture is None:
+                        raise ValueError("An image is required for source=image")
+                    image = await asyncio.to_thread(capture)
+                result = await engine.analyze(image, question, source=source)
+                await hub.publish(
+                    {
+                        "type": "vision",
+                        "text": result.text,
+                        "provider": result.provider,
+                        "source": result.source,
+                    }
+                )
+                await hub.publish({"type": "answer", "text": result.text})
+            except asyncio.CancelledError:
+                await hub.publish({"type": "stopped"})
+            except Exception as exc:
+                log.warning("Vision web request failed: %s", type(exc).__name__)
+                await hub.publish({"type": "answer", "text": f"Vision unavailable: {type(exc).__name__}"})
+            finally:
+                hub.busy = False
+
+        state["vision_task"] = asyncio.create_task(run_vision())
+        return JSONResponse({"status": "ok"})
+
+    @app.post("/api/voice/start")
+    async def start_continuous_voice(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "JSON object required")
+        allowed = {
+            key: value
+            for key, value in payload.items()
+            if key in {"speech_language", "wake_word_enabled", "voice_id_enabled", "voice_id_threshold"}
+        }
+        if not all(valid(key, value) for key, value in allowed.items()):
+            raise HTTPException(400, "Invalid voice settings")
+        prefs = {**state["settings"], **allowed}
+        voice_controller.start(prefs)
+        return JSONResponse({"status": "ok", **voice_controller.status()})
+
+    @app.post("/api/voice/stop")
+    async def stop_continuous_voice() -> JSONResponse:
+        await voice_controller.stop()
+        return JSONResponse({"status": "ok", "running": False})
+
     @app.post("/api/voice")
     async def voice(request: Request) -> JSONResponse:
         """WAV (16 кГц моно 16 бит) в теле запроса → распознанный текст."""
@@ -513,12 +797,25 @@ def create_app(runtime: Runtime) -> FastAPI:
         if len(audio) < 100:
             return JSONResponse({"status": "error", "message": "пустая запись"}, status_code=400)
         try:
-            text = await transcribe_wav(audio, Path(runtime.settings.data_dir))
+            text = await transcribe_wav(
+                audio,
+                Path(runtime.settings.data_dir),
+                language=state["settings"].get("speech_language", "ru"),
+            )
         except Exception:
             log.error("Ошибка распознавания")
             return JSONResponse(
                 {"status": "error", "message": "Ошибка распознавания"}, status_code=500
             )
         return JSONResponse({"status": "ok", "text": text})
+
+    @app.on_event("shutdown")
+    async def shutdown_capabilities() -> None:
+        await voice_controller.stop()
+        speaker.stop()
+        pilot = getattr(runtime, "pilot", None)
+        stop_pilot = getattr(pilot, "stop", None)
+        if callable(stop_pilot):
+            stop_pilot()
 
     return app

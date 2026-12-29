@@ -1,0 +1,31 @@
+JARVIS Ultimate — third-party notices
+
+This distribution includes adaptations inspired by OpenUltron / OpenJarvis.
+The inspected donor snapshot was https://github.com/codeWithNitish01/OpenUltron.git
+at commit a0a112fea928fd486051dd5a2f3d97886caa6201.
+The original Apache-2.0 license and attribution notices are retained in:
+  licenses/OpenUltron-LICENSE.txt
+  licenses/OpenUltron-NOTICE.txt
+
+Modified/adapted source files include:
+  src/jarvis/voice_id.py       (fail-closed verification and local enrollment API)
+  src/jarvis/vision/ocr.ps1    (Windows OCR helper, output/error handling changed)
+  src/jarvis/pilot/*           (new bounded, confirmation-gated implementation)
+  src/jarvis/vision/*          (new local-first capture and provider implementation)
+  android/*                    (new native companion implementation)
+
+OpenUltron is an independent project and is not affiliated with or endorsed by
+the OpenJarvis authors or Stanford University. No donor repository files were
+modified.
+
+Optional models and libraries retain their own licenses and attribution:
+  Vosk speech models — Alpha Cephei / respective model licenses.
+  Piper voices — OHF-Voice (CC0) and OpenSLR 83 (CC BY-SA 4.0), as described in README.
+  WeSpeaker ResNet34 / VoxCeleb — WeSpeaker authors, CC BY 4.0; see the retained
+    OpenUltron NOTICE for the model URL and attribution. The optional downloader
+    verifies the pinned SHA-256 before using a downloaded model.
+  AndroidX Security, AppCompat, Android plugin and Kotlin artifacts — their
+    respective licenses are supplied by their distributions.
+
+No API keys, user voiceprints, pairing tokens, screenshots or other user data are
+included in this source distribution.

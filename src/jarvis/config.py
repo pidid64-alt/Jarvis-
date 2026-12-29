@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger("jarvis.config")
@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     # Gmail по IMAP (пароль приложения Google).
     gmail_user: str = ""
     gmail_app_password: str = ""
+
+    # Vision uses a separate, optional multimodal endpoint.  It is deliberately
+    # not tied to the chat provider: a text-only local model must keep working.
+    vision_base_url: str = ""
+    vision_api_key: str = ""
+    vision_model: str = ""
+    vision_timeout: float = 90.0
 
     @field_validator("telegram_api_id", "telegram_owner_id", mode="before")
     @classmethod
@@ -84,7 +91,46 @@ class BriefingConfig(BaseModel):
 
 class MonitoringConfig(BaseModel):
     enabled: bool = True
-    interval_min: int = 30  # период проверки страниц, минуты
+    # assistant.yaml historically used interval_minutes while the Python code
+    # used interval_min.  Accept both names instead of silently discarding the
+    # whole YAML file on validation errors.
+    interval_min: int = Field(
+        default=30,
+        validation_alias=AliasChoices("interval_min", "interval_minutes"),
+        ge=1,
+        le=10080,
+    )
+
+
+class PilotConfig(BaseModel):
+    enabled: bool = False
+    max_steps: int = Field(default=12, ge=1, le=40)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    confirm_all_actions: bool = True
+    idle_timeout_minutes: int = Field(default=5, ge=1, le=120)
+
+
+class VisionConfig(BaseModel):
+    enabled: bool = False
+    local_only: bool = True
+    max_image_bytes: int = Field(default=8_000_000, ge=10_000, le=30_000_000)
+    camera_index: int = Field(default=0, ge=0, le=16)
+
+
+class VoiceConfig(BaseModel):
+    continuous_listening: bool = False
+    wake_word: str = "jarvis"
+    voice_id_enabled: bool = False
+    voice_id_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    language: str = "ru"  # ru | en | auto (auto lazily loads both local STT models)
+
+
+class DevicesConfig(BaseModel):
+    enabled: bool = False
+    # The HTTP server must be bound to loopback or to a user-configured VPN
+    # interface.  It is never exposed to the public internet by this project.
+    bind_host: str = "127.0.0.1"
+    port: int = Field(default=8765, ge=1, le=65535)
 
 
 class SchedulerConfig(BaseModel):
@@ -109,6 +155,10 @@ class AssistantConfig(BaseModel):
     web: WebConfig = WebConfig()
     memory: MemoryConfig = MemoryConfig()
     scheduler: SchedulerConfig = SchedulerConfig()
+    pilot: PilotConfig = PilotConfig()
+    vision: VisionConfig = VisionConfig()
+    voice: VoiceConfig = VoiceConfig()
+    devices: DevicesConfig = DevicesConfig()
     approvals: ApprovalsConfig = ApprovalsConfig()
 
 

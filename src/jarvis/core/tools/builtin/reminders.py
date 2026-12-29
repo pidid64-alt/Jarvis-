@@ -19,7 +19,10 @@ def create_tools(memory: MemoryStore) -> list[Tool]:
         if not text:
             return ToolResult(output="Ошибка: пустый текст напоминания.")
         if args.get("in_minutes") is not None:
-            next_run = runner.compute_in_minutes(float(args["in_minutes"]))
+            minutes = float(args["in_minutes"])
+            if not 0 < minutes <= 525600:
+                return ToolResult(output="Ошибка: интервал должен быть от 0 до 525600 минут.")
+            next_run = runner.compute_in_minutes(minutes)
             repeat = None
         elif args.get("at"):
             try:
@@ -92,6 +95,7 @@ def create_tools(memory: MemoryStore) -> list[Tool]:
                 "required": ["id"],
             },
             handler=delete_reminder,
-            side_effect="write",
+            # Deletion is destructive even though it only changes local state.
+            side_effect="high_stakes",
         ),
     ]

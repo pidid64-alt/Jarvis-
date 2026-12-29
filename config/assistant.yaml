@@ -34,3 +34,16 @@ approvals:
   #   - tool: telegram_send_message   # появится на этапе 2
   #     chat_id: "123456789"
   auto: []
+
+# Optional Ultimate capabilities are disabled by default. Enable them explicitly
+# and restart the PC interface after editing this file.
+# pilot:
+#   enabled: true
+#   max_steps: 12
+#   max_retries: 2
+#   confirm_all_actions: true
+# vision:
+#   enabled: true
+#   local_only: true
+#   max_image_bytes: 8000000
+#   camera_index: 0

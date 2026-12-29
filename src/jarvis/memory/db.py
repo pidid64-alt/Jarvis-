@@ -6,6 +6,7 @@ FTS5 для полнотекстового поиска (встроен в CPyth
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -86,6 +87,23 @@ CREATE TABLE IF NOT EXISTS monitoring_state (
     title TEXT,
     changed_at REAL NOT NULL
 );
+
+-- Authenticated device synchronization. Event ids make retries idempotent;
+-- memory sharing is opt-in per device and per fact.
+CREATE TABLE IF NOT EXISTS sync_events (
+    event_id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sync_events_device ON sync_events(device_id, created_at);
+
+CREATE TABLE IF NOT EXISTS device_memory_grants (
+    fact_id INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    allowed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (fact_id, device_id)
+);
 """
 
 
@@ -93,11 +111,14 @@ class Database:
     def __init__(self, path: Path):
         self._path = path
         self._conn: aiosqlite.Connection | None = None
+        self._write_lock = asyncio.Lock()
 
     async def connect(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = await aiosqlite.connect(self._path)
         self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA foreign_keys=ON")
+        await self._conn.execute("PRAGMA busy_timeout=5000")
         await self._conn.executescript(SCHEMA_SQL)
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.commit()
@@ -105,16 +126,38 @@ class Database:
 
     async def execute(self, sql: str, params: tuple = ()) -> int:
         assert self._conn is not None, "connect() не вызван"
-        cur = await self._conn.execute(sql, params)
-        await self._conn.commit()
-        return cur.lastrowid or 0
+        async with self._write_lock:
+            cur = await self._conn.execute(sql, params)
+            await self._conn.commit()
+            return cur.lastrowid or 0
 
     async def execute_rowcount(self, sql: str, params: tuple = ()) -> int:
         """Для UPDATE/DELETE: сколько строк затронуто (база для атомарных «захватов»)."""
         assert self._conn is not None, "connect() не вызван"
-        cur = await self._conn.execute(sql, params)
-        await self._conn.commit()
-        return cur.rowcount
+        async with self._write_lock:
+            cur = await self._conn.execute(sql, params)
+            await self._conn.commit()
+            return cur.rowcount
+
+    async def execute_transaction(self, statements: list[tuple[str, tuple]]) -> list[int | None]:
+        """Execute related writes atomically and return each statement's row id.
+
+        Device import uses the returned fact id for FTS/vector indexing.  The
+        transaction also prevents a crash between the fact row and its FTS row.
+        """
+        assert self._conn is not None, "connect() не вызван"
+        row_ids: list[int | None] = []
+        async with self._write_lock:
+            try:
+                await self._conn.execute("BEGIN")
+                for sql, params in statements:
+                    cursor = await self._conn.execute(sql, params)
+                    row_ids.append(cursor.lastrowid)
+                await self._conn.commit()
+                return row_ids
+            except Exception:
+                await self._conn.rollback()
+                raise
 
     async def fetchone(self, sql: str, params: tuple = ()):
         assert self._conn is not None, "connect() не вызван"

@@ -52,7 +52,12 @@ def compute_at(moment: str) -> float:
 
 def compute_daily(hhmm: str) -> float:
     """Следующее наступление «ЧЧ:ММ» по местному времени."""
-    hour, minute = map(int, hhmm.strip().split(":"))
+    try:
+        hour, minute = map(int, hhmm.strip().split(":"))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Время должно быть в формате ЧЧ:ММ (00:00–23:59)") from exc
     now = datetime.now()
     today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if today <= now:
@@ -166,6 +171,12 @@ class Scheduler:
         if kind == "reminder":
             text = job["payload"].get("text", "(пустое напоминание)")
             await self._notifier.send(f"⏰ Напоминание: {text}")
+        elif kind == "timer":
+            text = job["payload"].get("text", "(таймер)")
+            await self._notifier.send(f"⏳ Таймер: {text}")
+        elif kind == "alarm":
+            text = job["payload"].get("text", "(будильник)")
+            await self._notifier.send(f"🔔 Будильник: {text}")
         elif kind == "briefing":
             await self._notifier.send(await self.compose_briefing())
         elif kind == "monitor":

@@ -3,47 +3,52 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>JARVIS 2.0</title>
+    <title>JARVIS Ultimate</title>
     <link rel="stylesheet" href="/static/style.css" />
     <script defer src="/static/app.js"></script>
   </head>
   <body>
     <aside>
-      <strong class="brand"><span class="signal"></span>JARVIS <small>2.0</small></strong>
-      <button id="reset" data-icon="plus">Новый диалог</button>
+      <strong class="brand"><span class="signal"></span>JARVIS <small>ULTIMATE</small></strong>
+      <button id="reset" data-icon="plus" data-i18n="new_chat">Новый диалог</button>
       <nav aria-label="Быстрые команды">
-        <h2>Быстрые команды</h2>
-        <button data-icon="mail" data-prompt="Что нового на почте?">Проверить почту</button>
-        <button
-          data-icon="sun"
-          data-prompt="Сделай краткий обзор: что на почте и что запланировано?"
-        >
-          Сводка дня
-        </button>
-        <button data-icon="clock" data-draft="Напомни через 30 минут ">Напоминание</button>
+        <h2 data-i18n="quick_commands">Быстрые команды</h2>
+        <button data-icon="mail" data-prompt="Что нового на почте?" data-i18n="check_mail">Проверить почту</button>
+        <button data-icon="sun" data-prompt="Сделай краткий обзор: что на почте и что запланировано?" data-i18n="day_brief">Сводка дня</button>
+        <button data-icon="clock" data-draft="Напомни через 30 минут " data-i18n="reminder">Напоминание</button>
       </nav>
+      <section class="capabilities" aria-label="Capabilities">
+        <h2 data-i18n="capabilities">Возможности</h2>
+        <div class="capability-grid">
+          <button data-action="pilot" data-i18n="pilot">Pilot</button>
+          <button data-action="vision-screen" data-i18n="screen_vision">Vision экрана</button>
+          <button data-action="vision-camera" data-i18n="camera_vision">Vision камеры</button>
+          <button id="continuous-voice" data-action="continuous-voice" data-i18n="listen_continuous">Непрерывно слушать</button>
+        </div>
+      </section>
       <section class="services">
-        <h2>Сервисы</h2>
+        <h2 data-i18n="services">Сервисы</h2>
         <div>Gmail <span data-service="gmail"></span></div>
         <div>Telegram <span data-service="telegram"></span></div>
-        <div>Планировщик <span data-service="scheduler"></span></div>
+        <div><span data-i18n="scheduler">Планировщик</span> <span data-service="scheduler"></span></div>
       </section>
-      <button id="settings-btn" data-icon="gear">Настройки</button>
+      <button id="settings-btn" data-icon="gear" data-i18n="settings">Настройки</button>
     </aside>
     <main>
       <header>
-        <span class="signal"></span><span id="conn" role="status">Подключение…</span>
-        <button id="model-btn" data-icon="cube"><span id="st-model">Модель</span>⌄</button>
+        <span class="signal"></span><span id="conn" role="status" data-i18n="connecting">Подключение…</span>
+        <button id="language-btn" class="language-btn" aria-label="Switch language">EN</button>
+        <button id="model-btn" data-icon="cube"><span id="st-model" data-i18n="model">Модель</span>⌄</button>
       </header>
       <div id="chat" role="log" aria-label="Диалог">
         <section id="welcome">
           <svg id="wave" viewBox="0 0 480 108" aria-hidden="true"></svg>
-          <h1>Чем могу помочь?</h1>
-          <p>Напишите сообщение или включите микрофон</p>
+          <h1 data-i18n="welcome_title">Чем могу помочь?</h1>
+          <p data-i18n="welcome_text">Напишите сообщение или включите микрофон</p>
           <div class="chips">
-            <button data-icon="search" data-draft="Найди в интернете ">Поиск в сети</button>
-            <button data-icon="note" data-prompt="Открой блокнот">Открыть блокнот</button>
-            <button data-icon="star" data-prompt="Что ты умеешь?">Возможности</button>
+            <button data-icon="search" data-draft="Найди в интернете " data-i18n="web_search">Поиск в сети</button>
+            <button data-icon="note" data-prompt="Открой блокнот" data-i18n="open_notepad">Открыть блокнот</button>
+            <button data-icon="star" data-prompt="Что ты умеешь?" data-i18n="capabilities">Возможности</button>
           </div>
         </section>
       </div>
@@ -51,96 +56,69 @@
         <div id="playback" hidden>
           <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           <span id="playback-label" role="status"></span>
-          <button id="speech-stop" data-icon="stop" aria-label="Остановить озвучку">Стоп</button>
+          <button id="speech-stop" data-icon="stop" aria-label="Остановить озвучку" data-i18n="stop">Стоп</button>
         </div>
         <div id="voice" role="status"></div>
         <div class="composer">
-          <button
-            id="mic"
-            data-icon="mic"
-            aria-label="Включить микрофон"
-            title="Включить микрофон"
-          ></button>
-          <textarea
-            rows="1"
-            id="input"
-            aria-label="Сообщение"
-            placeholder="Спросите Джарвиса…"
-          ></textarea>
+          <button id="mic" data-icon="mic" aria-label="Включить микрофон" title="Включить микрофон"></button>
+          <textarea rows="1" id="input" aria-label="Сообщение" placeholder="Спросите Джарвиса…" data-i18n-placeholder="placeholder"></textarea>
           <button id="send" aria-label="Отправить"></button>
         </div>
-        <small>Enter для отправки · Shift + Enter для новой строки</small>
+        <small data-i18n="enter_hint">Enter для отправки · Shift + Enter для новой строки</small>
       </footer>
     </main>
     <dialog id="modal" aria-labelledby="title">
       <header>
-        <h1 id="title">Настройки</h1>
+        <h1 id="title" data-i18n="settings">Настройки</h1>
         <button id="set-close" data-icon="close" aria-label="Закрыть"></button>
       </header>
       <div class="tabs">
-        <button data-page="model">Модель</button><button data-page="voice-settings">Голос</button
-        ><button data-page="appearance">Вид</button><button data-page="services">Сервисы</button>
+        <button data-page="model" data-i18n="model">Модель</button><button data-page="voice-settings" data-i18n="voice">Голос</button><button data-page="appearance" data-i18n="appearance">Вид</button><button data-page="services" data-i18n="services">Сервисы</button>
       </div>
       <section id="model">
-        <label>Провайдер<select id="m-preset"></select></label>
-        <label>Адрес API<input id="m-url" type="url" placeholder="https://…/v1" /></label>
-        <label
-          >Модель<input
-            id="m-model"
-            list="m-models"
-            placeholder="Выберите или введите название" /></label
-        ><datalist id="m-models"></datalist>
-        <label>Ключ API<input id="m-key" type="password" autocomplete="off" /></label>
+        <label><span data-i18n="provider">Провайдер</span><select id="m-preset"></select></label>
+        <label><span data-i18n="api_url">Адрес API</span><input id="m-url" type="url" placeholder="https://…/v1" /></label>
+        <label><span data-i18n="model">Модель</span><input id="m-model" list="m-models" placeholder="Выберите или введите название" /><datalist id="m-models"></datalist></label>
+        <label><span data-i18n="api_key">Ключ API</span><input id="m-key" type="password" autocomplete="off" /></label>
         <p id="m-hint"></p>
-        <button class="primary" id="m-apply">Проверить и подключить</button>
+        <button class="primary" id="m-apply" data-i18n="connect_model">Проверить и подключить</button>
       </section>
       <section id="voice-settings" hidden>
-        <label><input type="checkbox" id="set-tts" />Озвучивать ответы</label>
-        <label for="set-voice">Голос Джарвиса</label>
+        <label><input type="checkbox" id="set-tts" /><span data-i18n="tts_answers">Озвучивать ответы</span></label>
+        <label for="set-voice" data-i18n="jarvis_voice">Голос Джарвиса</label>
         <select id="set-voice" aria-describedby="speech-description">
           <option value="calm">Спокойный мужской · RU + EN</option>
           <option value="windows">Мужской · Windows</option>
           <option value="classic">Женский · Windows</option>
         </select>
         <p id="speech-description">Русский и английский переключаются автоматически.</p>
-        <label for="set-rate" class="speech-speed"
-          >Скорость речи
-          <output id="rate-val" for="set-rate"></output>
-        </label>
+        <label for="set-rate" class="speech-speed"><span data-i18n="speech_rate">Скорость речи</span><output id="rate-val" for="set-rate"></output></label>
         <input type="range" id="set-rate" min="120" max="260" />
-        <button id="preview" disabled>
-          <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-          <span id="preview-label">Послушать на двух языках</span>
-        </button>
+        <button id="preview" disabled><span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="preview-label" data-i18n="preview_both">Послушать на двух языках</span></button>
         <p id="speech-note" role="status"></p>
-        <label class="autosend"
-          ><input type="checkbox" id="set-autosend" />Сразу отправлять текст с микрофона</label
-        >
+        <label class="autosend"><input type="checkbox" id="set-autosend" /><span data-i18n="autosend">Сразу отправлять текст с микрофона</span></label>
+        <label><input type="checkbox" id="set-continuous" /><span data-i18n="continuous_listening">Непрерывное прослушивание</span></label>
+        <label><input type="checkbox" id="set-wake" /><span data-i18n="wake_word">Wake word “Jarvis”</span></label>
+        <label><input type="checkbox" id="set-voice-id" /><span data-i18n="voice_id">Voice ID (дополнительный сигнал)</span></label>
+        <label><span data-i18n="stt_language">Язык распознавания</span><select id="set-speech-language"><option value="ru">Русский</option><option value="en">English</option><option value="auto">Auto · RU + EN</option></select></label>
       </section>
       <section id="appearance" hidden>
-        <label
-          >Размер текста в чате<select id="size">
-            <option value="14">Мелкий</option>
-            <option value="16">Обычный</option>
-            <option value="19">Крупный</option>
-          </select></label
-        >
-        <label><input type="checkbox" id="motion" />Уменьшить движение</label>
+        <label><span data-i18n="text_size">Размер текста в чате</span><select id="size"><option value="14" data-i18n="small">Мелкий</option><option value="16" data-i18n="normal">Обычный</option><option value="19" data-i18n="large">Крупный</option></select></label>
+        <label><input type="checkbox" id="motion" /><span data-i18n="reduce_motion">Уменьшить движение</span></label>
+        <label><span data-i18n="ui_language">Язык интерфейса</span><select id="set-ui-language"><option value="ru">Русский</option><option value="en">English</option></select></label>
       </section>
       <section id="services" class="services" hidden>
         <div>Gmail <span data-service="gmail"></span></div>
         <div>Telegram <span data-service="telegram"></span></div>
-        <div>Планировщик <span data-service="scheduler"></span></div>
+        <div><span data-i18n="scheduler">Планировщик</span> <span data-service="scheduler"></span></div>
         <div>Google OAuth <span data-service="google"></span></div>
-        <div>Доступно инструментов <span id="st-tools"></span></div>
-        <p>
-          Подключения настраиваются в файлах .env и config/connectors.yaml. После изменений
-          перезапустите Джарвиса.
-        </p>
-        <button id="refresh" data-icon="refresh">Обновить статус</button>
+        <div><span data-i18n="tools_available">Доступно инструментов</span> <span id="st-tools"></span></div>
+        <p data-i18n="services_note">Подключения настраиваются в файлах .env и config/connectors.yaml. После изменений перезапустите Джарвиса.</p>
+        <button id="refresh" data-icon="refresh" data-i18n="refresh">Обновить статус</button>
       </section>
-      <button class="primary" id="set-save" hidden>Сохранить</button>
+      <button class="primary" id="set-save" hidden data-i18n="save">Сохранить</button>
       <p id="m-note" role="status"></p>
     </dialog>
+    <input id="vision-file" type="file" accept="image/jpeg,image/png" hidden />
   </body>
 </html>

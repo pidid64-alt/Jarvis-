@@ -6,6 +6,7 @@ import json
 import time
 
 from jarvis.memory.db import Database
+from jarvis.security import redact_sensitive_data
 
 
 class AuditLog:
@@ -27,10 +28,12 @@ class AuditLog:
             (
                 time.time(),
                 tool,
-                json.dumps(args, ensure_ascii=False, default=str)[:4000],
+                json.dumps(
+                    redact_sensitive_data(args), ensure_ascii=False, default=str
+                )[:4000],
                 decision,
                 status,
-                error,
+                redact_sensitive_data(error) if error else None,
                 confirmed_by,
             ),
         )

@@ -17,6 +17,7 @@ import numpy as np
 
 from jarvis.memory.db import Database
 from jarvis.memory.vector import EmbeddingEngine, cosine_top_k
+from jarvis.security import assert_safe_for_memory
 
 _KINDS = ("fact", "contact", "task", "note")
 
@@ -32,6 +33,7 @@ class MemoryStore:
     # ---------- долгосрочная память: факты ----------
 
     async def save_fact(self, text: str, kind: str = "fact", meta: dict | None = None) -> int:
+        assert_safe_for_memory({"text": text, "meta": meta or {}})
         if kind not in _KINDS:
             kind = "fact"
         now = time.time()
@@ -44,6 +46,7 @@ class MemoryStore:
         return fact_id
 
     async def update_fact(self, fact_id: int, text: str) -> None:
+        assert_safe_for_memory(text)
         await self._db.execute(
             "UPDATE facts SET text = ?, updated_at = ? WHERE id = ?", (text, time.time(), fact_id)
         )
@@ -141,6 +144,10 @@ class MemoryStore:
             "INSERT OR REPLACE INTO vectors (fact_id, dim, vec) VALUES (?, ?, ?)",
             (fact_id, int(vec.size), vec.tobytes()),
         )
+
+    async def index_fact(self, fact_id: int, text: str) -> None:
+        """Index an already committed fact (including device-imported facts)."""
+        await self._store_vector(fact_id, text)
 
     # ---------- краткосрочная память: диалоги ----------
 

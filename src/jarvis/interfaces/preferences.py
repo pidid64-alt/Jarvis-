@@ -13,6 +13,15 @@ DEFAULTS = {
     "tts_rate": 185,
     "tts_voice": "calm",
     "voice_autosend": True,
+    "continuous_listening": False,
+    "wake_word_enabled": True,
+    "voice_id_enabled": False,
+    "voice_id_threshold": 0.55,
+    "speech_language": "ru",
+    "ui_language": "ru",
+    "pilot_enabled": False,
+    "vision_local_only": True,
+    "device_sync_enabled": False,
     "font_size": 16,
     "reduced_motion": False,
     "llm_base_url": "",
@@ -30,6 +39,12 @@ def valid(name, value):
         return 120 <= value <= 260
     if name == "font_size":
         return value in (14, 16, 19)
+    if name == "voice_id_threshold":
+        return 0.0 <= value <= 1.0
+    if name == "speech_language":
+        return value in ("ru", "en", "auto")
+    if name == "ui_language":
+        return value in ("ru", "en")
     if isinstance(value, str):
         if not value or value != value.strip() or not value.isprintable():
             return False

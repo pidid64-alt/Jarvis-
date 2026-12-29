@@ -187,6 +187,38 @@ uv run python -m jarvis.voice_models
 
 Установщик проверяет контрольные суммы и сохраняет модели и сведения об источниках в `data/voices` (около 121 МиБ). Русский голос обучен на данных OHF-Voice (CC0), английский — на OpenSLR 83 (CC BY-SA 4.0). При отсутствии моделей используются системные голоса Windows. Для озвучки текст не отправляется во внешние сервисы. Загрузка первого голоса может занять несколько секунд. Распознавание с микрофона по-прежнему использует русскую модель Vosk.
 
+## JARVIS Ultimate — optional capabilities
+
+Ultimate добавляет отдельные, опциональные возможности поверх обычного текстового
+ассистента: bilingual speech/wake word и fail-closed Voice ID, bounded Windows
+Pilot, local-first screen/camera Vision/OCR, persistent timers/alarms and an
+authenticated Android companion. Existing providers, tools, memory, MCP and
+FastAPI/Electron interfaces remain the default path.
+
+Install only the extras needed on the PC:
+
+```bash
+uv sync --extra devices --extra vision --extra voice
+# On Windows, include Pilot/OCR integrations in the same sync:
+uv sync --extra devices --extra vision --extra voice --extra windows
+```
+
+- `jarvis voice once`, `jarvis voice chat`, `jarvis voice id-install-model`,
+  `jarvis voice id-enroll` — local microphone/STT and optional owner voiceprint.
+  Voice ID never replaces confirmation for critical actions.
+- `jarvis pilot run "..."`, `jarvis pilot status` — Windows-only desktop control;
+  every mutation requires the normal confirmation flow.
+- `jarvis vision status`, `jarvis vision ocr` — on-demand capture/OCR; cloud
+  inference requires `local_only: false` and an explicit confirmation.
+- `jarvis devices pair`, `devices permissions`, `devices serve` — PC-side pairing
+  and per-device permissions. See [android/README.md](android/README.md) for the
+  native app, TLS and adb-reverse setup.
+
+The web UI exposes the corresponding controls under **Capabilities** and
+**Settings → Voice**. Android sources and JVM crypto tests are in `android/`;
+an APK is not checked in. Automated Python tests do not prove microphone, camera,
+Windows desktop or Android hardware behavior.
+
 ## Дорожная карта
 
 - **Этап 1** (готово): Telegram-бот управления с кнопками подтверждения,

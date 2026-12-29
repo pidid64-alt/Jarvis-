@@ -91,9 +91,21 @@ class ToolRegistry:
             await self._audit.log(name, args, decision, "approved", confirmed_by="user")
             self._notify("approved", tool=name)
 
+        # Some adapters (notably Pilot and cloud Vision) perform their own
+        # bounded/privacy gate after the registry check. Remove any marker supplied
+        # by a model first, then issue a fresh internal marker only after approval
+        # (or an explicit outbound auto-rule). Read-only calls never receive it.
+        handler_args = dict(args)
+        handler_args.pop("_jarvis_registry_confirmed", None)
+        if tool.meta.get("registry_confirmed") and (
+            decision == "confirm"
+            or (decision == "allow" and tool.side_effect == "outbound")
+        ):
+            handler_args["_jarvis_registry_confirmed"] = True
+
         started = time.monotonic()
         try:
-            result = await asyncio.wait_for(tool.handler(dict(args)), timeout=tool.timeout)
+            result = await asyncio.wait_for(tool.handler(handler_args), timeout=tool.timeout)
         except TimeoutError:
             await self._audit.log(name, args, decision, "error", error="таймаут")
             self._notify("error", tool=name, error="таймаут")

@@ -16,6 +16,7 @@ from rich.table import Table
 
 from jarvis.config import get_settings
 from jarvis.core.tools.base import ConfirmRequest
+from jarvis.core.tools.builtin.system import execute_quick_command, parse_quick_command
 from jarvis.interfaces.runtime import Runtime, build_runtime, shutdown_runtime
 
 app = typer.Typer(
@@ -156,6 +157,10 @@ async def _chat() -> None:
                 _print_mcp_statuses(rt)
                 continue
 
+            quick = await execute_quick_command(text, rt.registry, _confirmer)
+            if quick is not None:
+                console.print(Panel(quick.output, title="[bold green]Системная команда[/]", border_style="green"))
+                continue
             with console.status("[bold cyan]Джарвис думает…[/]"):
                 answer = await rt.agent.handle(text, session_id)
             console.print(Panel(answer, title="[bold magenta]Джарвис[/]", border_style="magenta"))
@@ -176,10 +181,34 @@ async def _once(question: str) -> None:
     except Exception as e:
         console.print(f"[red]Не удалось запустить ассистента:[/] {e}")
         raise typer.Exit(1)
-    assert rt.agent is not None
     try:
+        quick = await execute_quick_command(question, rt.registry, _confirmer)
+        if quick is not None:
+            console.print(Panel(quick.output, title="Системная команда", border_style="green"))
+            return
+        assert rt.agent is not None
         answer = await rt.agent.handle(question, "cli-once")
         console.print(Panel(answer, title="Джарвис", border_style="magenta"))
+    finally:
+        await shutdown_runtime(rt)
+
+
+@app.command("system")
+def system_command(text: str):
+    """Выполнить короткую локальную команду без запуска LLM (например, 'время')."""
+    _setup_stdio()
+    asyncio.run(_system_command(text))
+
+
+async def _system_command(text: str) -> None:
+    if parse_quick_command(text) is None:
+        console.print("[red]Не распознана короткая системная команда.[/]")
+        raise typer.Exit(1)
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        result = await execute_quick_command(text, rt.registry, _confirmer)
+        assert result is not None
+        console.print(result.output)
     finally:
         await shutdown_runtime(rt)
 
@@ -483,6 +512,64 @@ async def _remind(text: str, in_minutes: float | None, at: str | None, daily: st
         await shutdown_runtime(rt)
 
 
+@app.command("timer")
+def timer(text: str, seconds: float = typer.Option(..., "--seconds")):
+    """Создать постоянный таймер (от 1 секунды до 7 дней)."""
+    _setup_stdio()
+    asyncio.run(_timer(text, seconds))
+
+
+async def _timer(text: str, seconds: float) -> None:
+    if not 1 <= seconds <= 604800:
+        console.print("[red]Таймер: от 1 секунды до 7 дней.[/]")
+        raise typer.Exit(1)
+    from jarvis.scheduler import runner
+
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        job_id = await rt.memory.add_job(
+            "timer", runner.compute_in_minutes(seconds / 60), payload={"text": text}
+        )
+        console.print(f"Таймер создан (id={job_id}): {text}")
+    finally:
+        await shutdown_runtime(rt)
+
+
+@app.command("alarm")
+def alarm(
+    text: str,
+    at: str = typer.Option(None, "--at", help="ГГГГ-ММ-ДД ЧЧ:ММ"),
+    daily: str = typer.Option(None, "--daily", help="Ежедневно ЧЧ:ММ"),
+):
+    """Создать постоянный будильник в SQLite."""
+    _setup_stdio()
+    asyncio.run(_alarm(text, at, daily))
+
+
+async def _alarm(text: str, at: str | None, daily: str | None) -> None:
+    from jarvis.scheduler import runner
+
+    try:
+        if at:
+            next_run, repeat = runner.compute_at(at), None
+        elif daily:
+            next_run, repeat = runner.compute_daily(daily), runner._DAY_SECONDS
+        else:
+            console.print("Укажите --at 'ГГГГ-ММ-ДД ЧЧ:ММ' или --daily 'ЧЧ:ММ'")
+            raise typer.Exit(1)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise typer.Exit(1) from exc
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        job_id = await rt.memory.add_job(
+            "alarm", next_run, interval_seconds=repeat, payload={"text": text}
+        )
+        console.print(f"Будильник создан (id={job_id}): {text}")
+    finally:
+        await shutdown_runtime(rt)
+
+
 @app.command()
 def jobs():
     """Все задания планировщика."""
@@ -729,6 +816,440 @@ async def _audit(limit: int) -> None:
                 ts, r["tool"], r["decision"], r["status"], (r["error"] or "")[:60], r["confirmed_by"] or ""
             )
         console.print(table)
+    finally:
+        await shutdown_runtime(rt)
+
+
+# ============================== VOICE ==============================
+
+
+voice_app = typer.Typer(help="Локальная речь, wake word и optional Voice ID")
+app.add_typer(voice_app, name="voice")
+
+
+def _voice_options(language: str | None = None, no_wake: bool = False):
+    from jarvis.interfaces.preferences import load_preferences
+    from jarvis.voice_id import VoiceID, VoiceIDConfig
+    from jarvis.voice_runtime import VoiceRuntime
+
+    settings = get_settings()
+    preferences = load_preferences(settings.data_dir)
+    selected_language = language or preferences.get("speech_language", "ru")
+    voice_id = None
+    if preferences.get("voice_id_enabled", False):
+        voice_id = VoiceID(
+            settings.data_dir,
+            VoiceIDConfig(
+                enabled=True,
+                threshold=float(preferences.get("voice_id_threshold", 0.55)),
+            ),
+        )
+    runtime = VoiceRuntime(
+        settings.data_dir,
+        language=selected_language,
+        wake_word=preferences.get("wake_word", "jarvis"),
+        wake_word_enabled=preferences.get("wake_word_enabled", True) and not no_wake,
+        voice_id=voice_id,
+    )
+    return runtime, preferences
+
+
+@voice_app.command("once")
+def voice_once(
+    language: str = typer.Option(None, "--language", help="ru, en или auto"),
+    no_wake: bool = typer.Option(False, "--no-wake"),
+):
+    """Записать один локальный.clip и распознать команду."""
+    _setup_stdio()
+    asyncio.run(_voice_once(language, no_wake))
+
+
+async def _voice_once(language: str | None, no_wake: bool) -> None:
+    runtime, _preferences = _voice_options(language, no_wake)
+    try:
+        text = await asyncio.to_thread(runtime.record_once)
+        console.print(text or "Команда не распознана или wake word не услышан")
+    except Exception as exc:
+        console.print(f"[red]Микрофон/STT недоступен:[/] {exc}")
+        raise typer.Exit(1) from exc
+
+
+@voice_app.command("chat")
+def voice_chat():
+    """Непрерывный локальный микрофон с wake word и ответами агенту."""
+    _setup_stdio()
+    asyncio.run(_voice_chat())
+
+
+async def _voice_chat() -> None:
+    from jarvis import speech
+
+    rt = await _build(with_llm=True, with_scheduler=False)
+    runtime, preferences = _voice_options()
+    loop = asyncio.get_running_loop()
+    incoming: asyncio.Queue[str] = asyncio.Queue()
+
+    def on_text(text: str) -> None:
+        loop.call_soon_threadsafe(incoming.put_nowait, text)
+
+    def on_error(message: str) -> None:
+        loop.call_soon_threadsafe(console.print, f"[yellow]{message}[/]")
+
+    runtime.on_text = on_text
+    runtime.on_error = on_error
+    runtime.on_interrupt = lambda: None
+    runtime.start()
+    console.print("Слушаю локально. Скажите 'Jarvis' или 'Джарвис'; Ctrl+C — остановить.")
+    try:
+        while True:
+            text = await incoming.get()
+            if rt.agent is None:
+                console.print("AI Core не настроен; распознанный текст: " + text)
+                continue
+            answer = await rt.agent.handle(text, "voice-continuous")
+            console.print(Panel(answer, title="Джарвис", border_style="magenta"))
+            if preferences.get("tts_enabled", True):
+                try:
+                    await speech.speak(
+                        answer,
+                        preferences.get("tts_rate", 185),
+                        profile=preferences.get("tts_voice", "calm"),
+                        data_dir=rt.settings.data_dir,
+                    )
+                except Exception:
+                    log.debug("Voice TTS unavailable", exc_info=True)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass
+    finally:
+        runtime.stop()
+        await shutdown_runtime(rt)
+
+
+@voice_app.command("id-install-model")
+def voice_id_install_model():
+    """Download the optional speaker model with a pinned SHA-256 check."""
+    _setup_stdio()
+    from jarvis.voice_id import VoiceID
+
+    try:
+        identifier = VoiceID(get_settings().data_dir)
+        identifier.ensure_model(download=True)
+        console.print("Voice ID model ready: " + str(identifier.model_path))
+    except Exception as exc:
+        console.print(f"[red]Модель не установлена:[/] {exc}")
+        raise typer.Exit(1) from exc
+
+
+@voice_app.command("id-enroll")
+def voice_id_enroll():
+    """Record three owner clips and create a local voiceprint."""
+    _setup_stdio()
+    asyncio.run(_voice_id_enroll())
+
+
+async def _voice_id_enroll() -> None:
+    from jarvis.voice_id import VoiceID, VoiceIDConfig
+    from jarvis.voice_runtime import record_until_silence, wav_to_float
+
+    identifier = VoiceID(get_settings().data_dir, VoiceIDConfig(enabled=True))
+    clips = []
+    try:
+        for index in range(identifier.config.min_enrollment_clips):
+            console.print(f"Запись {index + 1}/{identifier.config.min_enrollment_clips}: говорите естественно…")
+            wav = await asyncio.to_thread(record_until_silence, max_seconds=20)
+            clips.append(wav_to_float(wav))
+        await asyncio.to_thread(identifier.enroll, clips)
+        console.print("Voiceprint сохранён локально. Voice ID всё ещё не заменяет подтверждение.")
+    except Exception as exc:
+        console.print(f"[red]Enrollment не выполнен:[/] {exc}")
+        raise typer.Exit(1) from exc
+
+
+@voice_app.command("id-status")
+def voice_id_status():
+    """Показать состояние Voice ID без загрузки модели."""
+    _setup_stdio()
+    from jarvis.voice_id import VoiceID, VoiceIDConfig
+    from jarvis.interfaces.preferences import load_preferences
+
+    settings = get_settings()
+    preferences = load_preferences(settings.data_dir)
+    identifier = VoiceID(
+        settings.data_dir,
+        VoiceIDConfig(
+            enabled=preferences.get("voice_id_enabled", False),
+            threshold=float(preferences.get("voice_id_threshold", 0.55)),
+        ),
+    )
+    console.print({
+        "enabled": identifier.config.enabled,
+        "enrolled": identifier.enrolled,
+        "active": identifier.active,
+    })
+
+
+@voice_app.command("id-forget")
+def voice_id_forget():
+    """Удалить локальный voiceprint владельца."""
+    _setup_stdio()
+    if not Confirm.ask("Удалить зарегистрированный voiceprint?", default=False):
+        return
+    from jarvis.voice_id import VoiceID
+
+    settings = get_settings()
+    VoiceID(settings.data_dir).forget()
+    console.print("Voiceprint удалён.")
+
+
+# ============================ PILOT / VISION ============================
+
+
+pilot_app = typer.Typer(help="Безопасное управление Windows с подтверждениями")
+app.add_typer(pilot_app, name="pilot")
+
+
+@pilot_app.command("run")
+def pilot_run(task: str):
+    """Выполнить ограниченный Pilot-сценарий с подтверждением каждого действия."""
+    _setup_stdio()
+    asyncio.run(_pilot_run(task))
+
+
+async def _pilot_run(task: str) -> None:
+    rt = await _build(with_llm=True, with_scheduler=False)
+    try:
+        if rt.pilot is None:
+            from jarvis.pilot.engine import PilotEngine
+
+            config = rt.config.pilot.model_copy(update={"enabled": True})
+            engine = PilotEngine(llm=rt.llm, config=config, confirmer=_confirmer, audit=rt.audit)
+        else:
+            engine = rt.pilot
+            engine.config.enabled = True
+            engine.set_confirmer(_confirmer)
+        result = await engine.run(task)
+        console.print(f"[{result.status}] {result.message} (шагов: {result.steps})")
+        if result.observations:
+            console.print("Последнее наблюдение:")
+            console.print(result.observations[-1][:4000])
+    finally:
+        await shutdown_runtime(rt)
+
+
+@pilot_app.command("status")
+def pilot_status():
+    _setup_stdio()
+    asyncio.run(_pilot_status())
+
+
+async def _pilot_status() -> None:
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        if rt.pilot is None:
+            console.print("Pilot отключён в assistant.yaml.")
+        else:
+            console.print(rt.pilot.status())
+    finally:
+        await shutdown_runtime(rt)
+
+
+vision_app = typer.Typer(help="Локальный screen/camera OCR и optional multimodal Vision")
+app.add_typer(vision_app, name="vision")
+
+
+@vision_app.command("ocr")
+def vision_ocr(active_window: bool = typer.Option(False, "--active-window")):
+    """Сделать один снимок и распознать текст локально."""
+    _setup_stdio()
+    asyncio.run(_vision_ocr(active_window))
+
+
+async def _vision_ocr(active_window: bool) -> None:
+    from jarvis.vision.capture import capture_active_window, capture_screen, ocr_image
+
+    image = capture_active_window() if active_window else capture_screen()
+    console.print(ocr_image(image) or "Текст не распознан")
+
+
+@vision_app.command("status")
+def vision_status():
+    _setup_stdio()
+    asyncio.run(_vision_status())
+
+
+async def _vision_status() -> None:
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        if rt.vision is None:
+            console.print("Vision отключён в assistant.yaml.")
+        else:
+            settings = get_settings()
+            console.print({
+                "enabled": rt.config.vision.enabled,
+                "local_only": rt.config.vision.local_only,
+                "model_configured": bool(settings.vision_model),
+                "endpoint_configured": bool(settings.vision_base_url),
+            })
+    finally:
+        await shutdown_runtime(rt)
+
+
+# ========================= PAIRED DEVICES =========================
+
+
+devices_app = typer.Typer(help="Локальный pairing и права PC ↔ Android")
+app.add_typer(devices_app, name="devices")
+
+
+@devices_app.command("pair")
+def devices_pair(
+    base_url: str = typer.Option(..., "--base-url", help="HTTPS/VPN адрес ПК или http://127.0.0.1"),
+    name: str = typer.Option("JARVIS PC", "--name"),
+):
+    """Создать pairing payload; токен показывается только локально."""
+    _setup_stdio()
+    asyncio.run(_devices_pair(base_url, name))
+
+
+async def _devices_pair(base_url: str, name: str) -> None:
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        assert rt.device_manager is not None
+        pairing = rt.device_manager.pair(base_url, name=name)
+        console.print("Pairing payload содержит секрет. Передавайте его только владельцу телефона.")
+        console.print(pairing.payload)
+        if pairing.qr_data_url:
+            console.print("QR доступен через devices api/pair; manual payload выше достаточен.")
+    finally:
+        await shutdown_runtime(rt)
+
+
+@devices_app.command("status")
+def devices_status():
+    """Показать paired-устройства и их права без токенов."""
+    _setup_stdio()
+    asyncio.run(_devices_status())
+
+
+async def _devices_status() -> None:
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        assert rt.device_manager is not None
+        console.print(f"Pairing активен: {rt.device_manager.paired}")
+        for record in rt.device_manager.status():
+            console.print(
+                f"{record['id']} | {record['name']} | commands={record['commands_allowed']} | "
+                f"memory={record['memory_allowed']} | online={record['online']}"
+            )
+    finally:
+        await shutdown_runtime(rt)
+
+
+@devices_app.command("permissions")
+def devices_permissions(
+    device_id: str,
+    commands: bool | None = typer.Option(None, "--commands/--no-commands"),
+    memory: bool | None = typer.Option(None, "--memory/--no-memory"),
+):
+    """Явно выдать или отозвать права конкретного устройства."""
+    _setup_stdio()
+    asyncio.run(_devices_permissions(device_id, commands, memory))
+
+
+async def _devices_permissions(device_id: str, commands: bool | None, memory: bool | None) -> None:
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        assert rt.device_manager is not None
+        record = rt.device_manager.set_permissions(device_id, commands=commands, memory=memory)
+        console.print(record.as_dict())
+    finally:
+        await shutdown_runtime(rt)
+
+
+@devices_app.command("grant")
+def devices_grant(device_id: str, fact_id: int, allow: bool = typer.Option(True, "--allow/--deny")):
+    """Разрешить экспорт конкретного факта памяти на устройство."""
+    _setup_stdio()
+    asyncio.run(_devices_grant(device_id, fact_id, allow))
+
+
+async def _devices_grant(device_id: str, fact_id: int, allow: bool) -> None:
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        assert rt.device_sync is not None
+        await rt.device_sync.grant_fact(fact_id, device_id, allowed=allow)
+        console.print(f"Доступ к факту {fact_id}: {'разрешён' if allow else 'запрещён'}")
+    finally:
+        await shutdown_runtime(rt)
+
+
+@devices_app.command("unpair")
+def devices_unpair():
+    """Отозвать pairing и все права устройств."""
+    _setup_stdio()
+    asyncio.run(_devices_unpair())
+
+
+async def _devices_unpair() -> None:
+    if not Confirm.ask("Отозвать pairing и удалить все права устройств?", default=False):
+        return
+    rt = await _build(with_llm=False, with_mcp=False, with_telegram=False, with_scheduler=False)
+    try:
+        assert rt.device_manager is not None
+        rt.device_manager.unpair()
+        console.print("Pairing отозван.")
+    finally:
+        await shutdown_runtime(rt)
+
+
+@devices_app.command("serve")
+def devices_serve(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    ssl_cert: str | None = typer.Option(None, "--ssl-cert", help="PEM certificate for direct VPN TLS"),
+    ssl_key: str | None = typer.Option(None, "--ssl-key", help="PEM private key for direct VPN TLS"),
+):
+    """Запустить отдельный authenticated device server (не публичный API)."""
+    _setup_stdio()
+    asyncio.run(_devices_serve(host, port, ssl_cert, ssl_key))
+
+
+async def _devices_serve(
+    host: str, port: int, ssl_cert: str | None = None, ssl_key: str | None = None
+) -> None:
+    if host in {"", "0.0.0.0", "::", "[::]"}:
+        console.print("[red]Публичное связывание запрещено. Используйте loopback или конкретный VPN interface.[/]")
+        raise typer.Exit(1)
+    if bool(ssl_cert) != bool(ssl_key):
+        console.print("[red]Для TLS нужны оба файла: --ssl-cert и --ssl-key.[/]")
+        raise typer.Exit(1)
+    loopback = host in {"127.0.0.1", "localhost", "::1", "[::1]"}
+    if not loopback and not ssl_cert:
+        console.print(
+            "[red]Удалённый device server требует TLS: укажите --ssl-cert/--ssl-key, "
+            "либо оставьте loopback и используйте TLS reverse proxy.[/]"
+        )
+        raise typer.Exit(1)
+    import uvicorn
+
+    rt = await _build(with_llm=True)
+    try:
+        from jarvis.devices.server import create_device_app
+
+        if rt.scheduler is not None:
+            await rt.scheduler.start()
+        application = create_device_app(rt)
+        scheme = "https" if ssl_cert else "http"
+        console.print(f"Device server: {scheme}://{host}:{port} (paired clients only)")
+        config = uvicorn.Config(
+            application,
+            host=host,
+            port=port,
+            log_level="warning",
+            ssl_certfile=ssl_cert,
+            ssl_keyfile=ssl_key,
+        )
+        await uvicorn.Server(config).serve()
     finally:
         await shutdown_runtime(rt)
 

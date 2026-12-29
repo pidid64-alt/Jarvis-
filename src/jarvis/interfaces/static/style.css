@@ -690,3 +690,41 @@ dialog p {
     transition: none !important;
   }
 }
+
+/* Ultimate capabilities and language switch */
+.capabilities {
+  margin: 0 0 14px;
+}
+.capability-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 0 5px;
+}
+.capability-grid button {
+  justify-content: center;
+  min-height: 42px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  background: #18262b;
+  font-size: 12px;
+  text-align: center;
+}
+.capability-grid button.active {
+  color: var(--orange);
+  border-color: var(--orange);
+}
+.language-btn {
+  margin-left: auto !important;
+  border: 1px solid var(--line) !important;
+  padding: 6px 9px !important;
+  font: 12px var(--mono) !important;
+}
+#model-btn {
+  margin-left: 0 !important;
+}
+@media (max-width: 760px) {
+  .capability-grid {
+    grid-template-columns: 1fr;
+  }
+}

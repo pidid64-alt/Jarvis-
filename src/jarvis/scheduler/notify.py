@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -56,5 +59,64 @@ class TelegramNotifier:
         await self._client.aclose()
 
 
-def create_notifier(settings: Settings, data_dir: Path) -> TelegramNotifier:
-    return TelegramNotifier(settings.telegram_bot_token, data_dir, settings.telegram_owner_id)
+class LocalNotificationLog:
+    """Durable fallback notification journal for timers/alarms/reminders.
+
+    It is deliberately a journal, not a claim of an OS-level toast.  Telegram
+    remains the primary push channel when configured.
+    """
+
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / "notifications.jsonl"
+        self._lock = threading.Lock()
+
+    async def send(self, text: str) -> bool:
+        record = {"ts": time.time(), "text": str(text)[:3900]}
+
+        def write() -> None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self._lock, self.path.open("a", encoding="utf-8") as output:
+                output.write(json.dumps(record, ensure_ascii=False) + "\n")
+                output.flush()
+
+        await asyncio.to_thread(write)
+        return True
+
+    async def close(self) -> None:
+        return None
+
+
+class CompositeNotifier:
+    def __init__(self, *notifiers):
+        self._notifiers = notifiers
+
+    async def send(self, text: str) -> bool:
+        results = []
+        for notifier in self._notifiers:
+            try:
+                results.append(bool(await notifier.send(text)))
+            except Exception:
+                log.debug("Notification channel failed", exc_info=True)
+                results.append(False)
+        return any(results)
+
+    async def close(self) -> None:
+        for notifier in self._notifiers:
+            try:
+                await notifier.close()
+            except Exception:
+                log.debug("Notification close failed", exc_info=True)
+
+
+def create_notifier(settings: Settings, data_dir: Path) -> CompositeNotifier:
+    local = LocalNotificationLog(data_dir)
+    telegram = TelegramNotifier(settings.telegram_bot_token, data_dir, settings.telegram_owner_id)
+    return CompositeNotifier(local, telegram)
+
+
+__all__ = [
+    "CompositeNotifier",
+    "LocalNotificationLog",
+    "TelegramNotifier",
+    "create_notifier",
+]

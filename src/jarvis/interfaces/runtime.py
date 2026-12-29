@@ -26,7 +26,9 @@ from jarvis.core.tools.builtin import gmail as gmail_tools
 from jarvis.core.tools.builtin import google as google_tools
 from jarvis.core.tools.builtin import memory as memory_tools
 from jarvis.core.tools.builtin import reminders as reminder_tools
+from jarvis.core.tools.builtin import schedules as schedule_tools
 from jarvis.core.tools.builtin import style as style_tools
+from jarvis.core.tools.builtin import system as system_tools
 from jarvis.core.tools.builtin import telegram as telegram_tools
 from jarvis.core.tools.builtin import web as web_tools
 from jarvis.core.tools.policy import Policy
@@ -64,6 +66,13 @@ class Runtime:
     google: GoogleOAuthConnector | None
     agent: Agent | None
     scheduler: Scheduler | None
+    # Optional capabilities are constructed lazily/conditionally.  Existing
+    # callers that only need the text assistant do not pay for Windows UI,
+    # camera, voice or device networking setup.
+    pilot: object | None = None
+    vision: object | None = None
+    device_manager: object | None = None
+    device_sync: object | None = None
 
 
 def switch_provider(runtime: Runtime, provider: LLMProvider) -> None:
@@ -71,6 +80,9 @@ def switch_provider(runtime: Runtime, provider: LLMProvider) -> None:
     assert runtime.agent is not None
     runtime.llm = provider
     runtime.agent.set_llm(provider)
+    pilot = getattr(runtime, "pilot", None)
+    if pilot is not None:
+        pilot.set_llm(provider)
     for tool in style_tools.create_tools(runtime.memory, provider):
         runtime.registry.unregister(tool.name)
         runtime.registry.register(tool)
@@ -111,8 +123,21 @@ async def build_runtime(
         registry.register(tool)
     for tool in app_tools.create_tools():
         registry.register(tool)
+    for tool in system_tools.create_tools():
+        registry.register(tool)
     for tool in reminder_tools.create_tools(memory):
         registry.register(tool)
+    for tool in schedule_tools.create_tools(memory):
+        registry.register(tool)
+
+    # Device pairing and permission records are local by default.  The HTTP
+    # server is a separate opt-in command; merely building the runtime never
+    # opens a listening socket.
+    from jarvis.devices.manager import DeviceManager
+    from jarvis.devices.sync import SyncEngine
+
+    device_manager = DeviceManager(settings.data_dir)
+    device_sync = SyncEngine(db, device_manager, memory)
 
     # Telegram: чтение всегда; отправка — только если коннектор не в read_only.
     telegram: TelegramUserConnector | None = None
@@ -175,6 +200,39 @@ async def build_runtime(
         else:
             llm = create_provider(settings)
 
+    # Vision is opt-in and uses its own optional multimodal endpoint.  No image
+    # capture or model client is opened during ordinary text-only startup.
+    vision = None
+    if acfg.vision.enabled:
+        from jarvis.vision.engine import VisionEngine
+        from jarvis.vision.tools import create_tools as create_vision_tools
+
+        vision = VisionEngine(
+            acfg.vision,
+            base_url=settings.vision_base_url,
+            api_key=settings.vision_api_key,
+            model=settings.vision_model,
+            timeout=settings.vision_timeout,
+        )
+        for tool in create_vision_tools(vision):
+            registry.register(tool)
+
+    # Pilot is also opt-in.  Its tools use the same registry confirmation gate
+    # as every other tool; the engine adds bounded observation/retry loops.
+    pilot = None
+    if acfg.pilot.enabled:
+        from jarvis.pilot.engine import PilotEngine
+        from jarvis.pilot.tools import create_tools as create_pilot_tools
+
+        pilot = PilotEngine(
+            llm=llm,
+            config=acfg.pilot,
+            confirmer=confirmer,
+            audit=audit,
+        )
+        for tool in create_pilot_tools(pilot):
+            registry.register(tool)
+
     mcp: MCPManager | None = None
     if with_mcp:
         mcp = MCPManager(Path(settings.config_dir) / "mcp_servers.yaml", registry)
@@ -219,10 +277,18 @@ async def build_runtime(
         google=google,
         agent=agent,
         scheduler=scheduler,
+        pilot=pilot,
+        vision=vision,
+        device_manager=device_manager,
+        device_sync=device_sync,
     )
 
 
 async def shutdown_runtime(rt: Runtime) -> None:
+    if rt.pilot is not None:
+        await rt.pilot.close()  # type: ignore[attr-defined]
+    if rt.vision is not None:
+        await rt.vision.close()  # type: ignore[attr-defined]
     if rt.scheduler is not None:
         await rt.scheduler.stop()
     if rt.mcp is not None:

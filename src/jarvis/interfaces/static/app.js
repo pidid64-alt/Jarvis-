@@ -41,6 +41,63 @@ const chat = $('chat'),
   input = $('input'),
   send = $('send'),
   modal = $('modal');
+
+const translations = {
+  ru: {
+    new_chat: 'Новый диалог', quick_commands: 'Быстрые команды', check_mail: 'Проверить почту',
+    day_brief: 'Сводка дня', reminder: 'Напоминание', capabilities: 'Возможности', pilot: 'Pilot',
+    screen_vision: 'Vision экрана', camera_vision: 'Vision камеры', listen_continuous: 'Непрерывно слушать',
+    stop_listening: 'Остановить микрофон', services: 'Сервисы', scheduler: 'Планировщик', settings: 'Настройки',
+    connecting: 'Подключение…', connected: 'Подключено', model: 'Модель', welcome_title: 'Чем могу помочь?',
+    welcome_text: 'Напишите сообщение или включите микрофон', web_search: 'Поиск в сети', open_notepad: 'Открыть блокнот',
+    placeholder: 'Спросите Джарвиса…', stop: 'Стоп', provider: 'Провайдер', api_url: 'Адрес API', api_key: 'Ключ API',
+    connect_model: 'Проверить и подключить', voice: 'Голос', appearance: 'Вид', tts_answers: 'Озвучивать ответы',
+    jarvis_voice: 'Голос Джарвиса', speech_rate: 'Скорость речи', preview_both: 'Послушать на двух языках',
+    autosend: 'Сразу отправлять текст с микрофона', continuous_listening: 'Непрерывное прослушивание',
+    wake_word: 'Wake word “Jarvis”', voice_id: 'Voice ID (дополнительный сигнал)', stt_language: 'Язык распознавания',
+    text_size: 'Размер текста в чате', small: 'Мелкий', normal: 'Обычный', large: 'Крупный',
+    reduce_motion: 'Уменьшить движение', ui_language: 'Язык интерфейса', tools_available: 'Доступно инструментов',
+    services_note: 'Подключения настраиваются в файлах .env и config/connectors.yaml. После изменений перезапустите Джарвиса.',
+    refresh: 'Обновить статус', save: 'Сохранить', enter_hint: 'Enter для отправки · Shift + Enter для новой строки',
+  },
+  en: {
+    new_chat: 'New chat', quick_commands: 'Quick commands', check_mail: 'Check mail', day_brief: 'Daily brief',
+    reminder: 'Reminder', capabilities: 'Capabilities', pilot: 'Pilot', screen_vision: 'Screen vision',
+    camera_vision: 'Camera vision', listen_continuous: 'Listen continuously', stop_listening: 'Stop microphone',
+    services: 'Services', scheduler: 'Scheduler', settings: 'Settings', connecting: 'Connecting…', connected: 'Connected',
+    model: 'Model', welcome_title: 'How can I help?', welcome_text: 'Write a message or turn on the microphone',
+    web_search: 'Search the web', open_notepad: 'Open Notepad', placeholder: 'Ask Jarvis…', stop: 'Stop',
+    provider: 'Provider', api_url: 'API URL', api_key: 'API key', connect_model: 'Test and connect', voice: 'Voice',
+    appearance: 'Appearance', tts_answers: 'Speak answers', jarvis_voice: 'Jarvis voice', speech_rate: 'Speech rate',
+    preview_both: 'Preview in two languages', autosend: 'Send microphone text immediately',
+    continuous_listening: 'Continuous listening', wake_word: 'Wake word “Jarvis”', voice_id: 'Voice ID (additional signal)',
+    stt_language: 'Speech recognition language', text_size: 'Chat text size', small: 'Small', normal: 'Normal', large: 'Large',
+    reduce_motion: 'Reduce motion', ui_language: 'Interface language', tools_available: 'Available tools',
+    services_note: 'Connections are configured in .env and config/connectors.yaml. Restart Jarvis after changes.',
+    refresh: 'Refresh status', save: 'Save', enter_hint: 'Enter to send · Shift + Enter for a new line',
+  },
+};
+let uiLanguage = 'ru';
+function t(key) {
+  return translations[uiLanguage][key] || translations.ru[key] || key;
+}
+function setLanguage(language) {
+  uiLanguage = language === 'en' ? 'en' : 'ru';
+  document.documentElement.lang = uiLanguage;
+  document.querySelectorAll('[data-i18n]').forEach((element) => {
+    const text = t(element.dataset.i18n);
+    const svg = element.querySelector('svg');
+    element.textContent = text;
+    if (svg) element.prepend(svg);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((element) => {
+    element.placeholder = t(element.dataset.i18nPlaceholder);
+  });
+  $('language-btn').textContent = uiLanguage === 'ru' ? 'EN' : 'RU';
+  const continuous = $('continuous-voice');
+  continuous.dataset.i18n = continuous.classList.contains('active') ? 'stop_listening' : 'listen_continuous';
+  continuous.textContent = t(continuous.dataset.i18n);
+}
 let busy = false,
   pendingSend = false;
 async function api(url, body) {
@@ -133,13 +190,31 @@ async function refreshStatus() {
   $('st-tools').textContent = s.tools;
   document.querySelectorAll('[data-service]').forEach((el) => {
     const on = !!s[el.dataset.service];
-    el.textContent = el.title = on ? 'Подключено' : 'Отключено';
+    el.textContent = el.title = on ? (uiLanguage === 'en' ? 'Connected' : 'Подключено') : (uiLanguage === 'en' ? 'Off' : 'Отключено');
     el.classList.toggle('on', on);
   });
+  refreshCapabilities();
+}
+async function refreshCapabilities() {
+  try {
+    const capabilities = await api('capabilities');
+    const button = $('continuous-voice');
+    button.classList.toggle('active', !!capabilities.continuous_voice);
+    button.dataset.i18n = capabilities.continuous_voice ? 'stop_listening' : 'listen_continuous';
+    button.textContent = t(button.dataset.i18n);
+  } catch {
+    // The original status API remains usable on older runtimes.
+  }
 }
 function applySettings(s) {
   document.body.classList.toggle('reduced', s.reduced_motion);
   document.body.style.setProperty('--size', s.font_size + 'px');
+  setLanguage(s.ui_language || 'ru');
+  if ($('set-ui-language')) $('set-ui-language').value = s.ui_language || 'ru';
+  if ($('set-speech-language')) $('set-speech-language').value = s.speech_language || 'ru';
+  if ($('set-continuous')) $('set-continuous').checked = !!s.continuous_listening;
+  if ($('set-wake')) $('set-wake').checked = s.wake_word_enabled !== false;
+  if ($('set-voice-id')) $('set-voice-id').checked = !!s.voice_id_enabled;
 }
 function setBusy(v) {
   busy = v;
@@ -153,7 +228,7 @@ function setBusy(v) {
 }
 const es = new EventSource('/api/events');
 es.onopen = async () => {
-  $('conn').textContent = 'Подключено';
+  $('conn').textContent = t('connected');
   const status = await api('status');
   setBusy(status.busy);
   if (busy) dots();
@@ -161,8 +236,8 @@ es.onopen = async () => {
   applySettings(await api('settings'));
   showSpeech(await api('speech'));
 };
-es.onerror = () => ($('conn').textContent = 'Переподключение…');
-es.onmessage = (e) => {
+es.onerror = () => ($('conn').textContent = uiLanguage === 'en' ? 'Reconnecting…' : 'Переподключение…');
+es.onmessage = async (e) => {
   const ev = JSON.parse(e.data);
   switch (ev.type) {
     case 'thinking':
@@ -199,6 +274,19 @@ es.onmessage = (e) => {
       break;
     case 'model_changed':
       refreshStatus();
+      break;
+    case 'voice_command':
+      if (ev.text) {
+        draft(ev.text);
+        const settings = await api('settings');
+        if (settings.voice_autosend && !busy) submit();
+      }
+      break;
+    case 'voice_error':
+      addEvent(esc(ev.message));
+      break;
+    case 'vision':
+      addEvent('<span class="ok">Vision · ' + esc(ev.provider) + ' · ' + esc(ev.source) + '</span>');
       break;
     case 'answer':
     case 'stopped':
@@ -280,6 +368,49 @@ document.querySelectorAll('[data-draft],[data-prompt]').forEach(
       if (b.dataset.prompt && !busy) submit();
     }),
 );
+
+document.querySelectorAll('[data-action]').forEach((button) => {
+  button.onclick = async () => {
+    const action = button.dataset.action;
+    try {
+      if (action === 'continuous-voice') {
+        const active = button.classList.contains('active');
+        await api(active ? 'voice/stop' : 'voice/start', {});
+        button.classList.toggle('active', !active);
+        button.dataset.i18n = !active ? 'stop_listening' : 'listen_continuous';
+        button.textContent = t(button.dataset.i18n);
+        return;
+      }
+      if (action === 'pilot') {
+        const task = window.prompt(uiLanguage === 'en' ? 'Pilot task:' : 'Задача для Pilot:', '');
+        if (task && task.trim()) await api('pilot', { task: task.trim() });
+        return;
+      }
+      if (action.startsWith('vision-')) {
+        const question = window.prompt(
+          uiLanguage === 'en' ? 'Question about the PC image:' : 'Вопрос к изображению с ПК:',
+          uiLanguage === 'en' ? 'What is shown?' : 'Что на изображении?',
+        );
+        if (!question) return;
+        await api('vision', {
+          question,
+          source: action === 'vision-camera' ? 'camera' : 'screen',
+        });
+      }
+    } catch (error) {
+      addEvent(esc(error.message || (uiLanguage === 'en' ? 'Request failed' : 'Ошибка запроса')));
+    }
+  };
+});
+$('language-btn').onclick = async () => {
+  const language = uiLanguage === 'ru' ? 'en' : 'ru';
+  try {
+    await api('settings', { ui_language: language });
+    setLanguage(language);
+  } catch (error) {
+    addEvent(esc(error.message));
+  }
+};
 /* ---------- голосовой ввод ---------- */
 let media = null,
   processor = null,
@@ -515,6 +646,11 @@ $('settings-btn').onclick = $('model-btn').onclick = async () => {
     showSpeech(speech);
     $('set-tts').checked = s.tts_enabled;
     $('set-autosend').checked = s.voice_autosend;
+    $('set-continuous').checked = !!s.continuous_listening;
+    $('set-wake').checked = s.wake_word_enabled !== false;
+    $('set-voice-id').checked = !!s.voice_id_enabled;
+    $('set-speech-language').value = s.speech_language || 'ru';
+    $('set-ui-language').value = s.ui_language || 'ru';
     $('set-rate').value = s.tts_rate;
     $('set-rate').oninput();
     $('size').value = s.font_size;
@@ -564,6 +700,11 @@ $('set-save').onclick = async () => {
       tts_voice: $('set-voice').value,
       tts_rate: Number($('set-rate').value),
       voice_autosend: $('set-autosend').checked,
+      continuous_listening: $('set-continuous').checked,
+      wake_word_enabled: $('set-wake').checked,
+      voice_id_enabled: $('set-voice-id').checked,
+      speech_language: $('set-speech-language').value,
+      ui_language: $('set-ui-language').value,
       font_size: Number($('size').value),
       reduced_motion: $('motion').checked,
     });
@@ -588,4 +729,6 @@ modal.onclick = (e) => {
     modal.close();
 };
 setBusy(false);
+setLanguage('ru');
+refreshCapabilities();
 input.focus();

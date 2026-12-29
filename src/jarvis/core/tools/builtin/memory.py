@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from jarvis.core.tools.base import Tool, ToolResult
 from jarvis.memory.store import MemoryStore
+from jarvis.security import SensitiveDataError, assert_safe_for_memory
 
 
 def create_tools(memory: MemoryStore) -> list[Tool]:
@@ -11,6 +12,10 @@ def create_tools(memory: MemoryStore) -> list[Tool]:
         text = str(args.get("text", "")).strip()
         if not text:
             return ToolResult(output="Ошибка: пустой текст факта.")
+        try:
+            assert_safe_for_memory(text)
+        except SensitiveDataError as exc:
+            return ToolResult(output=f"Ошибка безопасности: {exc}")
         kind = str(args.get("kind", "fact"))
         fact_id = await memory.save_fact(text, kind=kind)
         return ToolResult(output=f"Сохранено в память (id={fact_id}, вид={kind}).")

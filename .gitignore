@@ -19,3 +19,10 @@ build/
 
 # Electron GUI
 gui/node_modules/
+
+# Android local build outputs and SDK configuration
+.gradle/
+.kotlin/
+local.properties
+*.apk
+*.aab
